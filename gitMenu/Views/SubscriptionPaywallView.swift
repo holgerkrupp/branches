@@ -80,13 +80,19 @@ struct SubscriptionPaywallView: View {
                                 await subscriptionManager.purchase(product)
                             }
                         } label: {
-                            HStack {
-                                
-                                Text("\(trialDays) days free, then \(product.displayPrice)/month")
-                                    .font(.system(size: 9, weight: .ultraLight))
-                                 //   .font(.caption)
-                             
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(product.displayName)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                Text(Self.priceDescription(for: product))
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(.secondary)
+                                if !subscriptionManager.hasStartedTrial {
+                                    Text("\(trialDays) days free trial available before first charge.")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -100,6 +106,16 @@ struct SubscriptionPaywallView: View {
                     }
                 }
             }
+
+            Text("Subscriptions renew automatically at the price shown until cancelled in your App Store account settings.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 12) {
+                Link("Privacy Policy", destination: Self.privacyPolicyURL)
+                Link("Terms of Use (EULA)", destination: Self.termsOfUseURL)
+            }
+            .font(.system(size: 11.5))
 
             HStack {
                 /*
@@ -128,6 +144,24 @@ struct SubscriptionPaywallView: View {
         }
         .padding(22)
         .frame(width: 430)
+    }
+
+    static let privacyPolicyURL = URL(string: "https://extremelysuccessfulapps.com/privacy.txt")!
+    static let termsOfUseURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
+
+    private static func priceDescription(for product: Product) -> String {
+        guard let period = product.subscription?.subscriptionPeriod else {
+            return product.displayPrice
+        }
+        let unit: String
+        switch period.unit {
+        case .day: unit = period.value == 1 ? "day" : "\(period.value) days"
+        case .week: unit = period.value == 1 ? "week" : "\(period.value) weeks"
+        case .month: unit = period.value == 1 ? "month" : "\(period.value) months"
+        case .year: unit = period.value == 1 ? "year" : "\(period.value) years"
+        @unknown default: unit = "period"
+        }
+        return "\(product.displayPrice) per \(unit)"
     }
 
     private func paywallFeatureRow(title: String, detail: String) -> some View {
