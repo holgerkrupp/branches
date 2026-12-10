@@ -434,6 +434,8 @@ private struct ArchitectureNodeCard: View {
             return "doc"
         case .group:
             return "folder"
+        case .test:
+            return "checkmark.seal"
         case .unknown, nil:
             return "square.dashed"
         }

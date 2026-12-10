@@ -1,4 +1,7 @@
 import Foundation
+#if SWIFT_PACKAGE
+import GitMenuArchitecture
+#endif
 
 public protocol ArchitectureRefinementService: Sendable {
     func refine(_ architecture: RepositoryArchitecture) async throws -> RepositoryArchitecture

@@ -3,7 +3,7 @@ import CoreGraphics
 
 /// A node used by `ArchitectureLayoutEngine`. These models intentionally contain
 /// no view or rendering concerns; a renderer can translate the result to any UI.
-public struct ArchitectureNode: Identifiable, Equatable {
+nonisolated public struct ArchitectureNode: Identifiable, Equatable {
     public let id: String
     public var size: CGSize
     public var layerHint: Int?
@@ -15,15 +15,15 @@ public struct ArchitectureNode: Identifiable, Equatable {
     }
 }
 
-private func same(_ lhs: CGSize, _ rhs: CGSize) -> Bool { lhs.width == rhs.width && lhs.height == rhs.height }
-private func same(_ lhs: CGPoint, _ rhs: CGPoint) -> Bool { lhs.x == rhs.x && lhs.y == rhs.y }
-private func same(_ lhs: CGRect, _ rhs: CGRect) -> Bool { same(lhs.origin, rhs.origin) && same(lhs.size, rhs.size) }
+nonisolated private func same(_ lhs: CGSize, _ rhs: CGSize) -> Bool { lhs.width == rhs.width && lhs.height == rhs.height }
+nonisolated private func same(_ lhs: CGPoint, _ rhs: CGPoint) -> Bool { lhs.x == rhs.x && lhs.y == rhs.y }
+nonisolated private func same(_ lhs: CGRect, _ rhs: CGRect) -> Bool { same(lhs.origin, rhs.origin) && same(lhs.size, rhs.size) }
 
-extension ArchitectureNode {
+nonisolated extension ArchitectureNode {
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && same(lhs.size, rhs.size) && lhs.layerHint == rhs.layerHint }
 }
 
-public struct ArchitectureEdge: Identifiable, Equatable {
+nonisolated public struct ArchitectureEdge: Identifiable, Equatable {
     public let id: String
     public let source: String
     public let destination: String
@@ -35,7 +35,7 @@ public struct ArchitectureEdge: Identifiable, Equatable {
     }
 }
 
-public struct ArchitectureGroup: Identifiable, Equatable {
+nonisolated public struct ArchitectureGroup: Identifiable, Equatable {
     public let id: String
     public var nodeIDs: [String]
     public var groupIDs: [String]
@@ -49,7 +49,7 @@ public struct ArchitectureGroup: Identifiable, Equatable {
     }
 }
 
-public struct ArchitectureGraph: Equatable {
+nonisolated public struct ArchitectureGraph: Equatable {
     public var nodes: [ArchitectureNode]
     public var edges: [ArchitectureEdge]
     public var groups: [ArchitectureGroup]
@@ -61,7 +61,7 @@ public struct ArchitectureGraph: Equatable {
     }
 }
 
-public struct ArchitectureNodeLayout: Identifiable, Equatable {
+nonisolated public struct ArchitectureNodeLayout: Identifiable, Equatable {
     public let id: String
     public let frame: CGRect
     public let layer: Int
@@ -71,14 +71,14 @@ public struct ArchitectureNodeLayout: Identifiable, Equatable {
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && same(lhs.frame, rhs.frame) && lhs.layer == rhs.layer }
 }
 
-public struct ArchitectureGroupLayout: Identifiable, Equatable {
+nonisolated public struct ArchitectureGroupLayout: Identifiable, Equatable {
     public let id: String
     public let frame: CGRect
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && same(lhs.frame, rhs.frame) }
 }
 
-public struct ArchitectureEdgeLayout: Identifiable, Equatable {
+nonisolated public struct ArchitectureEdgeLayout: Identifiable, Equatable {
     public let id: String
     public let source: String
     public let destination: String
@@ -96,7 +96,7 @@ public struct ArchitectureEdgeLayout: Identifiable, Equatable {
     }
 }
 
-public struct ArchitectureLayout: Equatable {
+nonisolated public struct ArchitectureLayout: Equatable {
     public let nodes: [ArchitectureNodeLayout]
     public let groups: [ArchitectureGroupLayout]
     public let edges: [ArchitectureEdgeLayout]
@@ -120,7 +120,7 @@ public struct ArchitectureLayout: Equatable {
 /// Strongly connected components are collapsed while assigning layers, so cycles
 /// never cause an infinite traversal. Disconnected components are laid out from
 /// left to right, and nested groups are expanded around their descendants.
-public struct ArchitectureLayoutEngine {
+nonisolated public struct ArchitectureLayoutEngine {
     public var horizontalSpacing: CGFloat
     public var verticalSpacing: CGFloat
     public var canvasPadding: CGFloat

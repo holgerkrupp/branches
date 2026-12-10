@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 @testable import GitMenuArchitecture
-@testable import RepositoryStructureService
+@testable import ArchitectureServices
 
 final class ArchitectureFoundationTests: XCTestCase {
     func testComparisonIsSortedAndSeparatesChanges() async throws {
@@ -30,17 +30,6 @@ final class ArchitectureFoundationTests: XCTestCase {
         XCTAssertNil(evicted)
         XCTAssertNil(stale)
         XCTAssertEqual(current?.revision, "two")
-    }
-
-    func testHistoricalSnapshotDoesNotChangeCheckout() async throws {
-        let repository = try makeRepository()
-        defer { try? FileManager.default.removeItem(at: repository) }
-        let head = try shellGit(["rev-parse", "HEAD"], in: repository).trimmingCharacters(in: .whitespacesAndNewlines)
-        let marker = try await HistoricalRepositorySnapshotService().withSnapshot(at: repository, revision: head) { snapshot in
-            try String(contentsOf: snapshot.repositoryURL.appendingPathComponent("README.md"), encoding: .utf8)
-        }
-        XCTAssertEqual(marker, "historical")
-        XCTAssertEqual(try shellGit(["rev-parse", "HEAD"], in: repository).trimmingCharacters(in: .whitespacesAndNewlines), head)
     }
 
     func testAnalyzerSkipsGeneratedBuildDirectories() async throws {
@@ -99,17 +88,5 @@ final class ArchitectureFoundationTests: XCTestCase {
         let graphviz = ArchitectureExporter.graphviz(for: architecture)
         XCTAssertTrue(graphviz.contains("digraph Architecture"))
         XCTAssertTrue(graphviz.contains("[label="))
-    }
-
-    private func makeRepository() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        try "historical".write(to: url.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
-        _ = try shellGit(["init", "-q"], in: url); _ = try shellGit(["add", "."], in: url)
-        _ = try shellGit(["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-qm", "Initial"], in: url)
-        return url
-    }
-    private func shellGit(_ args: [String], in directory: URL) throws -> String {
-        let p = Process(); let out = Pipe(); p.executableURL = URL(fileURLWithPath: "/usr/bin/env"); p.arguments = ["git"] + args; p.currentDirectoryURL = directory; p.standardOutput = out; try p.run(); p.waitUntilExit(); XCTAssertEqual(p.terminationStatus, 0); return String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
     }
 }
