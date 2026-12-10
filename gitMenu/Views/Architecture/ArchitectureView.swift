@@ -30,11 +30,13 @@ struct ArchitectureView: View {
     @State private var showsInspector = true
     @State private var exportErrorMessage: String?
     @FocusState private var isDiagramFocused: Bool
+    @AppStorage(ArchitectureModel.refinementDefaultsKey) private var usesRefinement = false
 
     var body: some View {
         VStack(spacing: 0) {
             toolbar
             Divider()
+            banner
             HStack(spacing: 0) {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -51,8 +53,12 @@ struct ArchitectureView: View {
         }
         .task(id: repository.id) {
             model.load(repository.url)
+            if !repository.source.isRemote { model.startMonitoring(repository.url) }
         }
-        .onDisappear { model.cancel() }
+        // Fetches and in-app Git actions change the history even without file events.
+        .onChange(of: repository.commits.first?.id) { model.checkStaleness() }
+        .onChange(of: usesRefinement) { model.load(repository.url) }
+        .onDisappear { model.stop() }
         .alert(
             "Export Failed",
             isPresented: Binding(get: { exportErrorMessage != nil }, set: { if !$0 { exportErrorMessage = nil } })
@@ -89,7 +95,7 @@ struct ArchitectureView: View {
                 Button("Cancel") { model.cancel() }
             } else {
                 Button {
-                    model.load(repository.url)
+                    model.load(repository.url, ignoringCache: true)
                 } label: {
                     Label(model.diagram == nil ? "Generate" : "Regenerate", systemImage: "arrow.clockwise")
                 }
@@ -107,6 +113,18 @@ struct ArchitectureView: View {
             }
             .fixedSize()
             .disabled(model.diagram == nil)
+
+            Menu {
+                let reason = AppleIntelligenceRefinementProvider.currentUnavailabilityReason
+                Toggle("Refine with Apple Intelligence", isOn: $usesRefinement)
+                    .disabled(reason != nil)
+                if let reason { Text(reason) }
+            } label: {
+                Label("Options", systemImage: "sparkles")
+            }
+            .labelStyle(.iconOnly)
+            .fixedSize()
+            .help("Apple Intelligence options")
 
             ControlGroup {
                 Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoomController.zoom(by: 0.8) }
@@ -128,6 +146,28 @@ struct ArchitectureView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private var banner: some View {
+        if model.isStale, !model.isLoading {
+            HStack {
+                Label("The repository has changed since this diagram was generated.", systemImage: "clock.arrow.circlepath")
+                Spacer()
+                Button("Regenerate") { model.load(repository.url) }
+            }
+            .font(.callout)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(Color.orange.opacity(0.12))
+            Divider()
+        } else if let note = model.note {
+            Label("\(note) Showing the rule-based result.", systemImage: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 6)
+            Divider()
+        }
     }
 
     @ViewBuilder

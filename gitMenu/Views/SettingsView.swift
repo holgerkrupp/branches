@@ -10,6 +10,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header
                 subscriptionCard
+                ArchitectureSettingsView()
 
                 ForEach($credentialsStore.accounts) { $account in
                     accountCard(account: $account)
@@ -199,6 +200,21 @@ struct SettingsView: View {
 
             SecureField(placeholder, text: text)
                 .textFieldStyle(.roundedBorder)
+        }
+    }
+}
+
+struct ArchitectureSettingsView: View {
+    @AppStorage(ArchitectureModel.refinementDefaultsKey) private var usesRefinement = false
+
+    var body: some View {
+        let reason = AppleIntelligenceRefinementProvider.currentUnavailabilityReason
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Use Apple Intelligence to refine architecture", isOn: $usesRefinement)
+                .disabled(reason != nil)
+            Text(reason ?? "Available. Names and descriptions are refined on this Mac; nothing is sent anywhere.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 }

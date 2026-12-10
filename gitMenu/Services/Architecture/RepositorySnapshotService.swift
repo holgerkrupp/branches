@@ -4,6 +4,12 @@ import Foundation
 import GitMenuArchitecture
 #endif
 
+nonisolated public struct RepositoryIdentity: Hashable, Sendable {
+    public let repositoryID: String
+    public let revision: String
+    public let fingerprint: String
+}
+
 nonisolated public struct RepositorySnapshotOptions: Sendable, Hashable {
     public var maxFileCount: Int
     public var maxTotalBytes: Int64
@@ -41,18 +47,8 @@ nonisolated public struct RepositorySnapshotService: Sendable {
         revision: String? = nil,
         options: RepositorySnapshotOptions = .init()
     ) async throws -> RepositorySnapshot {
-        let isBare = try await trimmed(["rev-parse", "--is-bare-repository"], in: url) == "true"
-        let root = isBare ? url : URL(fileURLWithPath: try await trimmed(["rev-parse", "--show-toplevel"], in: url), isDirectory: true)
-        let readsWorkingTree = revision == nil && !isBare
-
-        let sha: String
-        if let revision {
-            sha = try await resolveCommit(revision, in: root)
-        } else if isBare {
-            sha = try await resolveDefaultCommit(in: root)
-        } else {
-            sha = try await resolveCommit("HEAD", in: root)
-        }
+        let location = try await locate(url, revision: revision)
+        let (root, sha, readsWorkingTree) = (location.root, location.sha, location.readsWorkingTree)
 
         let candidates = readsWorkingTree
             ? try await workingTreeFiles(in: root)
@@ -62,13 +58,9 @@ nonisolated public struct RepositorySnapshotService: Sendable {
         var totalBytes: Int64 = 0
         var omittedCount = 0
         var omittedBytes: Int64 = 0
-        var hasher = SHA256()
 
         for candidate in candidates.sorted(by: { $0.path < $1.path }) {
             try Task.checkCancellation()
-            if readsWorkingTree {
-                hasher.update(data: Data("\(candidate.path)\u{0}\(candidate.size)\u{0}\(candidate.modified)\u{0}".utf8))
-            }
             guard !Self.isExcluded(candidate.path) else { continue }
             guard files.count < options.maxFileCount,
                   candidate.size <= options.maxFileSizeBytes,
@@ -88,9 +80,7 @@ nonisolated public struct RepositorySnapshotService: Sendable {
             ))
         }
 
-        let fingerprint = readsWorkingTree
-            ? sha + "-" + hasher.finalize().prefix(12).map { String(format: "%02x", $0) }.joined()
-            : sha
+        let fingerprint = readsWorkingTree ? Self.fingerprint(sha, candidates) : sha
 
         // READMEs and manifests nearest the root are the most informative.
         let highSignal = files
@@ -158,11 +148,48 @@ nonisolated public struct RepositorySnapshotService: Sendable {
         return result
     }
 
-    /// Current commit and content fingerprint without reading any file contents.
-    public func currentFingerprint(at url: URL, options: RepositorySnapshotOptions = .init()) async throws -> String {
-        var cheap = options
-        cheap.maxDocumentCount = 0
-        return try await snapshot(at: url, options: cheap).fingerprint
+    /// Repository, commit and content fingerprint without reading any file contents;
+    /// matches what `snapshot(at:revision:)` would report.
+    @concurrent
+    public func identity(at url: URL, revision: String? = nil) async throws -> RepositoryIdentity {
+        let location = try await locate(url, revision: revision)
+        var fingerprint = location.sha
+        if location.readsWorkingTree {
+            fingerprint = Self.fingerprint(location.sha, try await workingTreeFiles(in: location.root))
+        }
+        return RepositoryIdentity(
+            repositoryID: location.root.standardizedFileURL.path,
+            revision: location.sha,
+            fingerprint: fingerprint
+        )
+    }
+
+    private struct Location {
+        let root: URL
+        let sha: String
+        let readsWorkingTree: Bool
+    }
+
+    private func locate(_ url: URL, revision: String?) async throws -> Location {
+        let isBare = try await trimmed(["rev-parse", "--is-bare-repository"], in: url) == "true"
+        let root = isBare ? url : URL(fileURLWithPath: try await trimmed(["rev-parse", "--show-toplevel"], in: url), isDirectory: true)
+        let sha: String
+        if let revision {
+            sha = try await resolveCommit(revision, in: root)
+        } else if isBare {
+            sha = try await resolveDefaultCommit(in: root)
+        } else {
+            sha = try await resolveCommit("HEAD", in: root)
+        }
+        return Location(root: root, sha: sha, readsWorkingTree: revision == nil && !isBare)
+    }
+
+    private static func fingerprint(_ sha: String, _ candidates: [Candidate]) -> String {
+        var hasher = SHA256()
+        for candidate in candidates.sorted(by: { $0.path < $1.path }) {
+            hasher.update(data: Data("\(candidate.path)\u{0}\(candidate.size)\u{0}\(candidate.modified)\u{0}".utf8))
+        }
+        return sha + "-" + hasher.finalize().prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - Git

@@ -95,13 +95,15 @@ final class RepositorySnapshotServiceTests: XCTestCase {
         let repository = try await TemporaryRepository(files: ["a.swift": "struct A {}"])
         defer { repository.remove() }
 
-        let before = try await service.currentFingerprint(at: repository.url)
-        let unchanged = try await service.currentFingerprint(at: repository.url)
+        let before = try await service.identity(at: repository.url).fingerprint
+        let unchanged = try await service.identity(at: repository.url).fingerprint
         try repository.write(["a.swift": "struct Longer {}"])
-        let after = try await service.currentFingerprint(at: repository.url)
+        let after = try await service.identity(at: repository.url).fingerprint
 
         XCTAssertEqual(before, unchanged)
         XCTAssertNotEqual(before, after)
+        let snapshot = try await service.snapshot(at: repository.url)
+        XCTAssertEqual(snapshot.fingerprint, after)
     }
 
     func testLimitsReportOmittedFiles() async throws {

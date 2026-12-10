@@ -55,24 +55,77 @@ nonisolated public enum ArchitectureStage: String, Sendable {
     case layingOut = "Laying out diagram…"
 }
 
-/// Scan → analyze → map → lay out, entirely off the main actor.
+nonisolated public struct ArchitectureResult: Sendable {
+    public let diagram: ArchitectureDiagram
+    public let identity: RepositoryIdentity
+    public let isFromCache: Bool
+    /// Why requested refinement was not applied.
+    public let refinementNote: String?
+}
+
+/// Cache lookup, then scan → analyze → map → refine → lay out, off the main actor.
 nonisolated public struct ArchitecturePipeline: Sendable {
-    public init() {}
+    private let cache: ArchitectureCache
+    private let refinement: (any ArchitectureRefinementProvider)?
+
+    /// - Parameter refinement: `nil` produces the purely rule-based result.
+    public init(cache: ArchitectureCache = .shared, refinement: (any ArchitectureRefinementProvider)? = nil) {
+        self.cache = cache
+        self.refinement = refinement
+    }
 
     @concurrent
     public func diagram(
         at url: URL,
         revision: String? = nil,
+        ignoringCache: Bool = false,
         progress: @escaping @Sendable (ArchitectureStage) async -> Void = { _ in }
-    ) async throws -> ArchitectureDiagram {
+    ) async throws -> ArchitectureResult {
+        let snapshots = RepositorySnapshotService()
+        let identity = try await snapshots.identity(at: url, revision: revision)
+        let note = refinement?.unavailabilityReason
+        let refiner = note == nil ? refinement : nil
+
+        func key(_ identity: RepositoryIdentity, _ variant: String) -> ArchitectureCacheKey {
+            ArchitectureCacheKey(repositoryID: identity.repositoryID, fingerprint: identity.fingerprint, variant: variant)
+        }
+
+        if !ignoringCache, let cached = await cache.diagram(for: key(identity, refiner == nil ? "rules" : "refined")) {
+            return ArchitectureResult(diagram: cached, identity: identity, isFromCache: true, refinementNote: note)
+        }
+
         await progress(.scanning)
-        let snapshot = try await RepositorySnapshotService().snapshot(at: url, revision: revision)
+        let snapshot = try await snapshots.snapshot(at: url, revision: revision)
+        // The working copy may have moved since the lookup; key by what was actually read.
+        let scanned = RepositoryIdentity(repositoryID: snapshot.repositoryID, revision: snapshot.revision, fingerprint: snapshot.fingerprint)
         await progress(.analyzing)
         let analysis = try await SwiftRepositoryAnalyzer().analyze(snapshot)
         await progress(.building)
-        let architecture = try await DeterministicRepositoryArchitectureService().build(from: snapshot, analysis: analysis)
+        let deterministic = try await DeterministicRepositoryArchitectureService().build(from: snapshot, analysis: analysis)
         try Task.checkCancellation()
-        await progress(.layingOut)
-        return ArchitectureDiagram(architecture: architecture, layout: ArchitectureDiagram.layout(for: architecture))
+
+        let base = ArchitectureDiagram(architecture: deterministic, layout: ArchitectureDiagram.layout(for: deterministic))
+        try? await cache.insert(base, for: key(scanned, "rules"))
+        guard let refiner else {
+            return ArchitectureResult(diagram: base, identity: scanned, isFromCache: false, refinementNote: note)
+        }
+
+        await progress(.refining)
+        do {
+            let refined = try await refiner.refinement(for: deterministic).applied(to: deterministic)
+            try Task.checkCancellation()
+            // Refinement changes wording only, so the layout is still valid.
+            let diagram = ArchitectureDiagram(architecture: refined, layout: base.layout)
+            try? await cache.insert(diagram, for: key(scanned, "refined"))
+            return ArchitectureResult(diagram: diagram, identity: scanned, isFromCache: false, refinementNote: nil)
+        } catch {
+            try Task.checkCancellation()
+            return ArchitectureResult(
+                diagram: base,
+                identity: scanned,
+                isFromCache: false,
+                refinementNote: "Apple Intelligence could not refine this diagram."
+            )
+        }
     }
 }
