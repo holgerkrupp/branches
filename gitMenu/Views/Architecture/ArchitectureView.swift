@@ -2,28 +2,9 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ArchitectureWindowView: View {
-    let store: GitMenuStore
-
-    var body: some View {
-        Group {
-            if let repository = store.selectedRepository {
-                ArchitectureView(repository: repository)
-                    .id(repository.id)
-            } else {
-                ContentUnavailableView(
-                    "No Repository Selected",
-                    systemImage: "square.3.layers.3d.down.right",
-                    description: Text("Choose a repository from the gitMenu menu, then open Architecture again.")
-                )
-            }
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-}
-
 struct ArchitectureView: View {
     let repository: Repository
+    let revision: ArchitectureRevision
 
     @State private var model = ArchitectureModel()
     @State private var zoomController = ZoomController()
@@ -52,12 +33,12 @@ struct ArchitectureView: View {
             }
         }
         .task(id: repository.id) {
-            model.load(repository.url)
-            if !repository.source.isRemote { model.startMonitoring(repository.url) }
+            load()
+            if !repository.source.isRemote, revision.reference == nil { model.startMonitoring(repository.url) }
         }
         // Fetches and in-app Git actions change the history even without file events.
         .onChange(of: repository.commits.first?.id) { model.checkStaleness() }
-        .onChange(of: usesRefinement) { model.load(repository.url) }
+        .onChange(of: usesRefinement) { load() }
         .onDisappear { model.stop() }
         .alert(
             "Export Failed",
@@ -71,10 +52,15 @@ struct ArchitectureView: View {
 
     private func sourceLocation(for diagram: ArchitectureDiagram) -> ArchitectureSourceLocation {
         ArchitectureSourceLocation(
-            workingDirectory: repository.source.isRemote ? nil : repository.url,
+            // Historical files may no longer exist in the checkout.
+            workingDirectory: repository.source.isRemote || revision.reference != nil ? nil : repository.url,
             webURL: repository.originWebURL,
             revision: diagram.architecture.revision
         )
+    }
+
+    private func load(ignoringCache: Bool = false) {
+        model.load(repository.url, revision: revision.reference, ignoringCache: ignoringCache)
     }
 
     private var toolbar: some View {
@@ -95,7 +81,7 @@ struct ArchitectureView: View {
                 Button("Cancel") { model.cancel() }
             } else {
                 Button {
-                    model.load(repository.url, ignoringCache: true)
+                    load(ignoringCache: true)
                 } label: {
                     Label(model.diagram == nil ? "Generate" : "Regenerate", systemImage: "arrow.clockwise")
                 }
@@ -154,7 +140,7 @@ struct ArchitectureView: View {
             HStack {
                 Label("The repository has changed since this diagram was generated.", systemImage: "clock.arrow.circlepath")
                 Spacer()
-                Button("Regenerate") { model.load(repository.url) }
+                Button("Regenerate") { load() }
             }
             .font(.callout)
             .padding(.horizontal, 14)
@@ -178,7 +164,7 @@ struct ArchitectureView: View {
             } description: {
                 Text(errorMessage)
             } actions: {
-                Button("Try Again") { model.load(repository.url) }
+                Button("Try Again") { load() }
             }
         } else if let diagram = model.diagram {
             diagramView(diagram)
@@ -190,7 +176,7 @@ struct ArchitectureView: View {
             } description: {
                 Text("Generate an offline architecture diagram for this repository.")
             } actions: {
-                Button("Generate") { model.load(repository.url) }
+                Button("Generate") { load() }
             }
         }
     }

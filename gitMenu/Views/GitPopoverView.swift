@@ -122,10 +122,8 @@ struct GitPopoverView: View {
 
             Spacer(minLength: 0)
 
-            Text("History")
-                .font(.system(size: 13, weight: .medium))
-
             Button {
+                store.showArchitecture(at: nil)
                 openWindow(id: "architecture")
             } label: {
                 Label("Architecture", systemImage: "square.3.layers.3d")

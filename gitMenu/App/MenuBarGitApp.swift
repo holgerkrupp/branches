@@ -63,8 +63,8 @@ struct MenuBarGitApp: App {
         .menuBarExtraStyle(.window)
         .windowResizability(.contentMinSize)
 
-        Window("Architecture", id: "architecture") {
-            ArchitectureWindowView(store: store)
+        Window("Repository", id: "architecture") {
+            RepositoryWindowView(store: store, subscriptionManager: subscriptionManager)
                 .persistedWindowSize(
                     widthKey: "architectureWindowWidth",
                     heightKey: "architectureWindowHeight",

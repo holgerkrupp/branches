@@ -13,6 +13,10 @@ final class GitMenuStore {
     var persistedRepositoriesData: Data
     var isImportingRepository = false
     var importProgressText = "Loading repository..."
+    var detailMode: RepositoryDetailMode = .history
+    /// `nil` shows the architecture of the current state.
+    var architectureRevision: ArchitectureRevision?
+    var comparisonRevision: ArchitectureRevision?
 
     private let service: GitServiceProtocol
     private let subscriptionManager: SubscriptionManager
@@ -50,7 +54,23 @@ final class GitMenuStore {
         selectedRepository?.commits ?? []
     }
 
+    func showArchitecture(at revision: ArchitectureRevision?) {
+        detailMode = .architecture
+        architectureRevision = revision
+        comparisonRevision = nil
+    }
+
+    func compareArchitecture(with revision: ArchitectureRevision) {
+        detailMode = .architecture
+        architectureRevision = nil
+        comparisonRevision = revision
+    }
+
     func selectRepository(_ repository: Repository) {
+        if repository.id != selectedRepository?.id {
+            architectureRevision = nil
+            comparisonRevision = nil
+        }
         selectedRepositoryID = repository.id
         selectedBranchName = Self.allBranchesName
 

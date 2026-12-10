@@ -7,6 +7,7 @@ struct GitGraphView: View {
     @Bindable var subscriptionManager: SubscriptionManager
     let commits: [GitCommit]
     let workingTreeStatus: WorkingTreeStatus?
+    @Environment(\.openWindow) private var openWindow
     private let graphWidth: CGFloat = 118
     private let rowHeight: CGFloat = 48
 
@@ -97,6 +98,18 @@ struct GitGraphView: View {
 
             Button("Copy Commit Message", systemImage: "text.alignleft") {
                 copyToPasteboard(commit.message)
+            }
+
+            Divider()
+
+            Button("View Architecture at This Commit", systemImage: "square.3.layers.3d") {
+                store.showArchitecture(at: .commit(commit))
+                openWindow(id: "architecture")
+            }
+
+            Button("Compare Architecture with This Commit", systemImage: "arrow.left.arrow.right") {
+                store.compareArchitecture(with: .commit(commit))
+                openWindow(id: "architecture")
             }
 
             if !repository.source.isRemote {
