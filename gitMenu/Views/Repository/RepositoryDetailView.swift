@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// History and Architecture of the selected repository.
+/// Overview, History and Architecture of the selected repository.
 struct RepositoryDetailView: View {
     @Bindable var store: GitMenuStore
     @Bindable var subscriptionManager: SubscriptionManager
@@ -21,6 +21,8 @@ struct RepositoryDetailView: View {
                 Spacer()
 
                 switch store.detailMode {
+                case .overview:
+                    EmptyView()
                 case .history:
                     historyControls
                 case .architecture:
@@ -32,6 +34,9 @@ struct RepositoryDetailView: View {
             Divider()
 
             switch store.detailMode {
+            case .overview:
+                OverviewView(store: store, repository: repository)
+                    .id(repository.id)
             case .history:
                 GitGraphView(
                     repository: repository,
@@ -93,28 +98,5 @@ struct RepositoryDetailView: View {
         }
         .fixedSize()
         .help("Compare the shown revision with an earlier one")
-    }
-}
-
-struct RepositoryWindowView: View {
-    @Bindable var store: GitMenuStore
-    @Bindable var subscriptionManager: SubscriptionManager
-
-    var body: some View {
-        Group {
-            if let repository = store.selectedRepository {
-                RepositoryDetailView(store: store, subscriptionManager: subscriptionManager, repository: repository)
-                    .navigationTitle(repository.name)
-            } else {
-                ContentUnavailableView(
-                    "No Repository Selected",
-                    systemImage: "square.3.layers.3d.down.right",
-                    description: Text("Choose a repository from the gitMenu menu.")
-                )
-            }
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear { store.repositoryViewDidAppear() }
-        .onDisappear { store.repositoryViewDidDisappear() }
     }
 }

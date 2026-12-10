@@ -2,18 +2,42 @@ import StoreKit
 import SwiftUI
 
 struct SettingsView: View {
+    let store: GitMenuStore
     @Bindable var credentialsStore: HostCredentialsStore
     @Bindable var subscriptionManager: SubscriptionManager
 
     var body: some View {
+        TabView {
+            Tab("Accounts", systemImage: "person.crop.circle") {
+                accounts
+            }
+            Tab("Repositories", systemImage: "folder") {
+                RepositorySettingsView(store: store, subscriptionManager: subscriptionManager)
+            }
+            Tab("General", systemImage: "gearshape") {
+                GeneralSettingsView(store: store)
+            }
+        }
+        .frame(width: 660, height: 600)
+        .task {
+            subscriptionManager.start()
+        }
+    }
+
+    private var accounts: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                GitHubAccountSettingsView(store: store)
+                AppStoreConnectSettingsView(store: store)
+                Divider()
                 header
                 subscriptionCard
-                ArchitectureSettingsView()
 
+                // GitHub has its own validated connection above.
                 ForEach($credentialsStore.accounts) { $account in
-                    accountCard(account: $account)
+                    if account.kind != .github {
+                        accountCard(account: $account)
+                    }
                 }
 
                 Button(action: credentialsStore.addCustomHost) {
@@ -24,11 +48,6 @@ struct SettingsView: View {
                 .padding(.top, 4)
             }
             .padding(20)
-        }
-        .frame(minWidth: 620, minHeight: 540)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .task {
-            subscriptionManager.start()
         }
     }
 

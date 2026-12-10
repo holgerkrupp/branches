@@ -6,19 +6,26 @@ import SwiftUI
 final class GitMenuStore {
     static let allBranchesName = "All Branches"
 
-    var repositories: [Repository]
+    var repositories: [Repository] {
+        didSet { releases.scheduleUnshippedUpdate(repositories) }
+    }
+    let releases: ReleaseStore
     var selectedRepositoryID: Repository.ID?
     var selectedBranchName: String = "All Branches"
     var importErrorMessage: String?
-    var persistedRepositoriesData: Data
+    var persistedRepositoriesData: Data {
+        didSet { userDefaults.set(persistedRepositoriesData, forKey: "recentRepositories") }
+    }
     var isImportingRepository = false
     var importProgressText = "Loading repository..."
-    var detailMode: RepositoryDetailMode = .history
+    var detailMode: RepositoryDetailMode = .overview
     /// `nil` shows the architecture of the current state.
     var architectureRevision: ArchitectureRevision?
     var comparisonRevision: ArchitectureRevision?
 
     private let service: GitServiceProtocol
+    private let userDefaults = UserDefaults.standard
+    private var backgroundRefreshTask: Task<Void, Never>?
     private let subscriptionManager: SubscriptionManager
     private var securityScopedPaths: Set<String> = []
     private var refreshSignatures: [Repository.ID: String] = [:]
@@ -31,8 +38,10 @@ final class GitMenuStore {
     init(
         service: GitServiceProtocol,
         subscriptionManager: SubscriptionManager,
-        persistedRepositoriesData: Data = Data()
+        persistedRepositoriesData: Data = Data(),
+        releases: ReleaseStore? = nil
     ) {
+        self.releases = releases ?? ReleaseStore()
         self.service = service
         self.subscriptionManager = subscriptionManager
         self.persistedRepositoriesData = persistedRepositoriesData
@@ -42,8 +51,13 @@ final class GitMenuStore {
         restoreInitialRepositories(from: persistedRepositoriesData)
     }
 
+    var visibleRepositories: [Repository] {
+        repositories.filter { !releases.isHidden($0) }
+    }
+
     var selectedRepository: Repository? {
-        repositories.first(where: { $0.id == selectedRepositoryID }) ?? repositories.first
+        let visible = visibleRepositories
+        return visible.first(where: { $0.id == selectedRepositoryID }) ?? visible.first
     }
 
     var selectedBranches: [GitBranch] {
@@ -98,7 +112,7 @@ final class GitMenuStore {
         }
 
         let repositories = self.repositories
-        let selectedRepositoryID = self.selectedRepositoryID
+        let selectedRepositoryID = selectedRepository?.id
         let activeBranchSelection = self.activeBranchSelection
         let service = self.service
 
@@ -129,7 +143,7 @@ final class GitMenuStore {
     }
 
     func refreshSelectedRepository() {
-        guard let selectedRepositoryID,
+        guard let selectedRepositoryID = selectedRepository?.id,
               let repositoryIndex = repositories.firstIndex(where: { $0.id == selectedRepositoryID }) else {
             return
         }
@@ -366,6 +380,40 @@ final class GitMenuStore {
         autoRefreshTask = nil
     }
 
+    // MARK: - Background refresh
+
+    /// Refreshes once now and then at the configured interval. Restart after changing it.
+    func startBackgroundRefresh() {
+        backgroundRefreshTask?.cancel()
+        backgroundRefreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let interval = AppPreferences.refreshInterval
+                guard interval > 0 else { return }
+                await self?.refreshInBackground()
+                try? await Task.sleep(for: .seconds(interval * 60))
+            }
+        }
+    }
+
+    /// Fetches remotes, GitHub metadata and App Store status without blocking the UI.
+    func refreshInBackground() async {
+        let service = self.service
+        if subscriptionManager.canUseRemoteFeatures {
+            for repository in visibleRepositories where repository.source.isRemote {
+                let refreshed = try? await Task.detached(priority: .utility) {
+                    try service.refreshRepository(repository, selectedBranch: nil).preservingIdentity(from: repository)
+                }.value
+                guard let refreshed, !Task.isCancelled,
+                      repository.id != selectedRepositoryID || selectedBranchName == Self.allBranchesName,
+                      let index = repositories.firstIndex(where: { $0.id == repository.id }) else { continue }
+                repositories[index] = refreshed
+            }
+        }
+        await releases.refreshGitHub(repositories)
+        await releases.synchronize(visibleRepositories)
+        await releases.updateUnshipped(visibleRepositories)
+    }
+
     @discardableResult
     private func startAccessIfNeeded(for url: URL) -> Bool {
         let standardizedPath = url.standardizedFileURL.path
@@ -416,7 +464,7 @@ final class GitMenuStore {
     }
 
     private func reloadSelectedRepository() {
-        guard let selectedRepositoryID,
+        guard let selectedRepositoryID = selectedRepository?.id,
               let repositoryIndex = repositories.firstIndex(where: { $0.id == selectedRepositoryID }) else {
             return
         }
@@ -502,6 +550,7 @@ final class GitMenuStore {
             repositories.insert(repository, at: 0)
         }
 
+        releases.setHidden(false, for: repository)
         selectedRepositoryID = repository.id
         selectedBranchName = Self.allBranchesName
 
@@ -591,8 +640,7 @@ final class GitMenuStore {
         guard isRepositoryViewVisible,
               !isImportingRepository,
               !isCheckingForRepositoryChanges,
-              let selectedRepositoryID,
-              let repository = repositories.first(where: { $0.id == selectedRepositoryID }),
+              let repository = selectedRepository,
               !repository.source.isRemote else {
             return
         }
@@ -603,6 +651,7 @@ final class GitMenuStore {
         let service = self.service
         let activeBranchSelection = self.activeBranchSelection
         let existingSignature = refreshSignatures[repository.id]
+        let selectedRepositoryID = repository.id
 
         do {
             let newSignature = try await Task.detached(priority: .utility) {
@@ -652,6 +701,7 @@ final class GitMenuStore {
             repositories = loadedRepositories
             selectedRepositoryID = loadedRepositories.first?.id
             captureRefreshSignatures()
+            startBackgroundRefresh()
             return
         }
 
@@ -677,6 +727,7 @@ final class GitMenuStore {
             self.selectedRepositoryID = self.repositories.first?.id
             self.captureRefreshSignatures()
             self.isImportingRepository = false
+            self.startBackgroundRefresh()
 
             if self.isRepositoryViewVisible {
                 self.updateRepositoryChangeMonitor()
@@ -740,7 +791,9 @@ final class GitMenuStore {
                     continue
                 }
 
-                if let repository = try? service.openRemoteRepository(from: remoteURL, selectedBranch: nil) {
+                // The cached copy opens instantly; the background refresh fetches afterwards.
+                if let repository = (try? service.openCachedRemoteRepository(from: remoteURL))
+                    ?? (try? service.openRemoteRepository(from: remoteURL, selectedBranch: nil)) {
                     restoredRepositories.append(repository)
                 }
             }

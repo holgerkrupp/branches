@@ -76,6 +76,14 @@ struct Repository: Identifiable, Hashable {
         self.updatedText = updatedText
     }
 
+    /// Identifies the repository across launches (`id` is new every time).
+    nonisolated var stableKey: String {
+        switch source {
+        case .local: return "local:" + url.standardizedFileURL.path
+        case let .remote(remoteURL): return "remote:" + remoteURL
+        }
+    }
+
     nonisolated func preservingIdentity(from repository: Repository) -> Repository {
         Repository(
             id: repository.id,

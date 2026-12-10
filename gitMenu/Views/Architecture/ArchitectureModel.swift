@@ -45,11 +45,8 @@ final class ArchitectureModel {
         task = Task { [weak self] in
             do {
                 let result = try await ArchitecturePipeline(refinement: refinement)
-                    .diagram(at: url, revision: revision, ignoringCache: ignoringCache) { stage in
-                        await MainActor.run { [weak self] in
-                            guard !Task.isCancelled else { return }
-                            self?.stage = stage
-                        }
+                    .diagram(at: url, revision: revision, ignoringCache: ignoringCache) { [weak self] stage in
+                        await self?.report(stage)
                     }
                 try Task.checkCancellation()
                 self?.finish(result)
@@ -66,6 +63,11 @@ final class ArchitectureModel {
         task?.cancel()
         task = nil
         stage = nil
+    }
+
+    private func report(_ stage: ArchitectureStage) {
+        guard !Task.isCancelled else { return }
+        self.stage = stage
     }
 
     private func finish(_ result: ArchitectureResult) {

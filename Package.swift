@@ -20,7 +20,8 @@ let package = Package(
             ],
             path: "gitMenu/Services/Architecture"
         ),
-        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices"], path: "Tests")
+        .target(name: "ReleaseServices", dependencies: ["ArchitectureServices"], path: "gitMenu/Services/Release"),
+        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices"], path: "Tests")
     ],
     swiftLanguageModes: [.v5]
 )

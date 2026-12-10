@@ -104,12 +104,12 @@ struct GitGraphView: View {
 
             Button("View Architecture at This Commit", systemImage: "square.3.layers.3d") {
                 store.showArchitecture(at: .commit(commit))
-                openWindow(id: "architecture")
+                openWindow(id: "main")
             }
 
             Button("Compare Architecture with This Commit", systemImage: "arrow.left.arrow.right") {
                 store.compareArchitecture(with: .commit(commit))
-                openWindow(id: "architecture")
+                openWindow(id: "main")
             }
 
             if !repository.source.isRemote {

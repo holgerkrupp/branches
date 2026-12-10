@@ -5,6 +5,8 @@ nonisolated protocol GitServiceProtocol: Sendable {
     func loadRepositories() -> [Repository]
     func openRepository(at url: URL, selectedBranch: String?) throws -> Repository
     func openRemoteRepository(from remoteURL: String, selectedBranch: String?) throws -> Repository
+    /// Opens a previously fetched remote repository without touching the network.
+    func openCachedRemoteRepository(from remoteURL: String) throws -> Repository
     func cloneRepository(from remoteURL: String, into parentURL: URL) throws -> Repository
     func refreshRepository(_ repository: Repository, selectedBranch: String?) throws -> Repository
     func refreshSignature(for repository: Repository) throws -> String?
@@ -82,6 +84,27 @@ extension GitService {
             updatedText: "Fetched just now",
             branchReferenceNamespace: "refs/remotes/origin",
             defaultBranchName: defaultBranchName
+        )
+    }
+
+    func openCachedRemoteRepository(from remoteURL: String) throws -> Repository {
+        let normalizedURL = try normalizedRemoteURL(remoteURL)
+        let cacheURL = try remoteCacheRootURL()
+            .appendingPathComponent(remoteCacheFolderName(for: normalizedURL), isDirectory: true)
+        guard FileManager.default.fileExists(atPath: cacheURL.path) else {
+            throw GitServiceError.invalidRemoteURL
+        }
+        let headName = try? runGit(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], in: cacheURL)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return try repository(
+            at: cacheURL,
+            selectedBranch: nil,
+            source: .remote(remoteURL: normalizedURL),
+            displayPath: displayPath(forRemoteURL: normalizedURL),
+            updatedText: "Cached",
+            branchReferenceNamespace: "refs/remotes/origin",
+            defaultBranchName: headName.map(normalizedBranchName(_:))
         )
     }
 
@@ -994,7 +1017,9 @@ private extension GitService {
             return (try? runGit(["branch", "--show-current"], in: url).trimmingCharacters(in: .whitespacesAndNewlines))
                 .flatMap { $0.isEmpty ? nil : $0 }
         case .remote:
-            return detectDefaultRemoteBranch(in: url)
+            return (try? runGit(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], in: url)
+                .trimmingCharacters(in: .whitespacesAndNewlines))
+                .map(normalizedBranchName(_:))
         }
     }
 

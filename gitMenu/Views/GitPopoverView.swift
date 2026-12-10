@@ -8,14 +8,15 @@ struct GitPopoverView: View {
     var isExpandedLayout: Bool = false
 
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var launchAtStartupEnabled = LaunchAtStartup.isEnabled
     @State private var launchAtStartupErrorMessage: String?
 
     var body: some View {
         VStack(spacing: 0) {
             RepositoryListView(
-                repositories: store.repositories,
-                selectedRepositoryID: store.selectedRepositoryID,
+                repositories: store.visibleRepositories,
+                selectedRepositoryID: store.selectedRepository?.id,
                 isImportingRepository: store.isImportingRepository,
                 onSelect: store.selectRepository,
                 onRemove: store.removeRepository,
@@ -124,7 +125,7 @@ struct GitPopoverView: View {
 
             Button {
                 store.showArchitecture(at: nil)
-                openWindow(id: "architecture")
+                openMainWindow()
             } label: {
                 Label("Architecture", systemImage: "square.3.layers.3d")
                     .font(.system(size: 12.5, weight: .medium))
@@ -132,7 +133,7 @@ struct GitPopoverView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .fixedSize()
-            .help("Open the architecture diagram in a resizable window")
+            .help("Show the architecture diagram in the main window")
 
             Picker("Branch", selection: Binding(
                 get: { store.selectedBranchName },
@@ -235,14 +236,23 @@ struct GitPopoverView: View {
             }
 
             Spacer()
-/*
-            SettingsLink {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .frame(width: 22, height: 18)
+            Button("Open Window", systemImage: "macwindow") {
+                store.detailMode = .overview
+                openMainWindow()
             }
+            .labelStyle(.iconOnly)
             .buttonStyle(.plain)
-*/
+            .help("Open the main window")
+
+            Button("Settings", systemImage: "gearshape") {
+                openSettings()
+                NSApp.activate()
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .keyboardShortcut(",", modifiers: .command)
+            .help("Settings")
+
             Button("Quit") {
                 NSApp.terminate(nil)
             }
@@ -254,45 +264,20 @@ struct GitPopoverView: View {
         .padding(.bottom, 3)
     }
 
-    private func openRepository() {
-        guard !store.isImportingRepository,
-              let url = RepositoryOpenPanel.chooseRepository(
-                startingAt: panelStartingDirectory
-              ) else {
-            return
-        }
-
-        store.addRepository(from: url)
+    private var actions: RepositoryActions {
+        RepositoryActions(store: store, subscriptionManager: subscriptionManager)
     }
 
-    private func cloneRepository() {
-        guard !store.isImportingRepository else {
-            return
-        }
-
-        guard subscriptionManager.requestAccess(to: .clone, onUnlock: cloneRepository),
-              let remoteURL = RemoteRepositoryPrompt.requestURL(mode: .clone),
-              let destinationURL = RepositoryOpenPanel.chooseCloneDestination(
-                startingAt: panelStartingDirectory?.deletingLastPathComponent()
-              ) else {
-            return
-        }
-
-        store.cloneRepository(from: remoteURL, into: destinationURL)
+    private func openMainWindow() {
+        openWindow(id: "main")
+        NSApp.activate()
     }
 
-    private func openRemoteRepository() {
-        guard !store.isImportingRepository else {
-            return
-        }
+    private func openRepository() { actions.open() }
 
-        guard subscriptionManager.requestAccess(to: .browse, onUnlock: openRemoteRepository),
-              let remoteURL = RemoteRepositoryPrompt.requestURL(mode: .browse) else {
-            return
-        }
+    private func cloneRepository() { actions.clone() }
 
-        store.addRemoteRepository(from: remoteURL)
-    }
+    private func openRemoteRepository() { actions.browseRemote() }
 
     private func pullSelectedRepository() {
         guard !store.isImportingRepository else {
@@ -318,15 +303,6 @@ struct GitPopoverView: View {
         store.refreshSelectedRepository()
     }
 
-    private var panelStartingDirectory: URL? {
-        guard let repository = store.selectedRepository,
-              !repository.source.isRemote else {
-            return nil
-        }
-
-        return repository.url
-    }
-
     private func updateLaunchAtStartup(_ isEnabled: Bool) {
         do {
             let status = try LaunchAtStartup.setEnabled(isEnabled)
@@ -338,22 +314,6 @@ struct GitPopoverView: View {
             launchAtStartupEnabled = LaunchAtStartup.isEnabled
             launchAtStartupErrorMessage = error.localizedDescription
         }
-    }
-}
-
-private enum LaunchAtStartup {
-    static var isEnabled: Bool {
-        SMAppService.mainApp.status == .enabled
-    }
-
-    static func setEnabled(_ isEnabled: Bool) throws -> SMAppService.Status {
-        if isEnabled {
-            try SMAppService.mainApp.register()
-        } else {
-            try SMAppService.mainApp.unregister()
-        }
-
-        return SMAppService.mainApp.status
     }
 }
 

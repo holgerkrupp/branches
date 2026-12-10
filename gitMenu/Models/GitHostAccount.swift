@@ -75,6 +75,33 @@ struct GitHostAccount: Identifiable, Hashable, Codable {
         self.isEnabled = isEnabled
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, hostURL, username, token, note, isEnabled
+    }
+
+    /// `token` is decoded only to migrate data written by earlier versions.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        kind = try values.decode(Kind.self, forKey: .kind)
+        hostURL = try values.decode(String.self, forKey: .hostURL)
+        username = try values.decode(String.self, forKey: .username)
+        token = try values.decodeIfPresent(String.self, forKey: .token) ?? ""
+        note = try values.decode(String.self, forKey: .note)
+        isEnabled = try values.decode(Bool.self, forKey: .isEnabled)
+    }
+
+    /// Tokens live in the Keychain and are never written to user defaults.
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(kind, forKey: .kind)
+        try values.encode(hostURL, forKey: .hostURL)
+        try values.encode(username, forKey: .username)
+        try values.encode(note, forKey: .note)
+        try values.encode(isEnabled, forKey: .isEnabled)
+    }
+
     var displayTitle: String {
         kind.title
     }

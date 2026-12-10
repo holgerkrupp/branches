@@ -1,0 +1,205 @@
+import CryptoKit
+import Foundation
+
+nonisolated public protocol HTTPTransport: Sendable {
+    func send(_ request: URLRequest) async throws -> (Data, Int)
+}
+
+nonisolated public struct URLSessionTransport: HTTPTransport {
+    public init() {}
+
+    public func send(_ request: URLRequest) async throws -> (Data, Int) {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+}
+
+nonisolated public enum AppStoreConnectError: LocalizedError, Equatable {
+    case invalidPrivateKey
+    case unauthorized
+    case server(status: Int, message: String)
+    case invalidResponse
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidPrivateKey: return "The private key is not a valid App Store Connect .p8 key."
+        case .unauthorized: return "App Store Connect rejected the key. Check the Issuer ID, Key ID and .p8 file."
+        case let .server(status, message): return "App Store Connect error \(status): \(message)"
+        case .invalidResponse: return "App Store Connect sent an unexpected response."
+        }
+    }
+}
+
+/// ES256 token for the App Store Connect API.
+nonisolated public enum AppStoreConnectToken {
+    public static func make(_ credentials: AppStoreCredentials, now: Date = Date(), lifetime: TimeInterval = 15 * 60) throws -> String {
+        guard let key = try? P256.Signing.PrivateKey(pemRepresentation: credentials.privateKey) else {
+            throw AppStoreConnectError.invalidPrivateKey
+        }
+        let issued = Int(now.timeIntervalSince1970)
+        let header = try encode(["alg": "ES256", "kid": credentials.keyID, "typ": "JWT"])
+        // Apple rejects lifetimes above 20 minutes.
+        let payload = try encode([
+            "iss": credentials.issuerID,
+            "iat": issued,
+            "exp": issued + Int(min(lifetime, 20 * 60)),
+            "aud": "appstoreconnect-v1"
+        ])
+        let signed = "\(header).\(payload)"
+        let signature = try key.signature(for: Data(signed.utf8))
+        return "\(signed).\(base64URL(signature.rawRepresentation))"
+    }
+
+    public static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private static func encode(_ object: [String: Any]) throws -> String {
+        base64URL(try JSONSerialization.data(withJSONObject: object, options: .sortedKeys))
+    }
+}
+
+/// Read-only App Store Connect client.
+nonisolated public struct AppStoreConnectClient: Sendable {
+    private static let host = "api.appstoreconnect.apple.com"
+
+    private let credentials: AppStoreCredentials
+    private let transport: any HTTPTransport
+
+    public init(credentials: AppStoreCredentials, transport: any HTTPTransport = URLSessionTransport()) {
+        self.credentials = credentials
+        self.transport = transport
+    }
+
+    /// Cheapest authenticated request, used to check a new key.
+    public func validate() async throws {
+        _ = try await page(url("/v1/apps", ["limit": "1"]))
+    }
+
+    public func apps() async throws -> [AppStoreApp] {
+        var next: URL? = url("/v1/apps", ["limit": "200", "fields[apps]": "name,bundleId", "sort": "name"])
+        var apps: [AppStoreApp] = []
+        while let current = next, apps.count < 1_000 {
+            let page = try await page(current)
+            apps += page.data.map {
+                AppStoreApp(id: $0.id, name: $0.attributes?.name ?? $0.id, bundleID: $0.attributes?.bundleId ?? "")
+            }
+            next = page.links?.next.flatMap(URL.init(string:))
+        }
+        return apps
+    }
+
+    public func versions(appID: String, platform: AppStorePlatform) async throws -> [AppStoreVersion] {
+        let page = try await page(url("/v1/apps/\(appID)/appStoreVersions", [
+            "filter[platform]": platform.rawValue,
+            "include": "build",
+            "limit": "20"
+        ]))
+        let builds = Dictionary((page.included ?? []).filter { $0.type == "builds" }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        return page.data.compactMap { resource in
+            guard let attributes = resource.attributes, let version = attributes.versionString,
+                  let state = attributes.appVersionState ?? attributes.appStoreState else { return nil }
+            let build = resource.relationships?.build?.data.flatMap { builds[$0.id] }
+            return AppStoreVersion(
+                versionString: version,
+                state: state,
+                createdDate: Self.date(attributes.createdDate),
+                buildNumber: build?.attributes?.version,
+                uploadedDate: Self.date(build?.attributes?.uploadedDate)
+            )
+        }
+        .sorted { ($0.createdDate ?? .distantPast) > ($1.createdDate ?? .distantPast) }
+    }
+
+    public func latestBuild(appID: String, platform: AppStorePlatform) async throws -> AppStoreBuild? {
+        let page = try await page(url("/v1/builds", [
+            "filter[app]": appID,
+            "filter[preReleaseVersion.platform]": platform.rawValue,
+            "include": "preReleaseVersion",
+            "sort": "-uploadedDate",
+            "limit": "1"
+        ]))
+        guard let resource = page.data.first, let number = resource.attributes?.version else { return nil }
+        let preRelease = resource.relationships?.preReleaseVersion?.data
+        let marketing = (page.included ?? []).first { $0.type == "preReleaseVersions" && $0.id == preRelease?.id }
+        return AppStoreBuild(
+            version: marketing?.attributes?.version,
+            buildNumber: number,
+            uploadedDate: Self.date(resource.attributes?.uploadedDate)
+        )
+    }
+
+    // MARK: - Transport
+
+    private struct Page: Decodable {
+        struct Identifier: Decodable { let id: String }
+        struct Relationship: Decodable { let data: Identifier? }
+        struct Relationships: Decodable {
+            let build: Relationship?
+            let preReleaseVersion: Relationship?
+        }
+        struct Attributes: Decodable {
+            let name: String?
+            let bundleId: String?
+            let versionString: String?
+            let appVersionState: String?
+            let appStoreState: String?
+            let createdDate: String?
+            let uploadedDate: String?
+            let version: String?
+        }
+        struct Resource: Decodable {
+            let type: String
+            let id: String
+            let attributes: Attributes?
+            let relationships: Relationships?
+        }
+        struct Links: Decodable { let next: String? }
+
+        let data: [Resource]
+        let included: [Resource]?
+        let links: Links?
+    }
+
+    private struct Failure: Decodable {
+        struct Item: Decodable { let detail: String?; let title: String? }
+        let errors: [Item]
+    }
+
+    private func url(_ path: String, _ query: [String: String]) -> URL {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = Self.host
+        components.path = path
+        components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        return components.url!
+    }
+
+    private func page(_ url: URL) async throws -> Page {
+        // The token must never follow a pagination link elsewhere.
+        guard url.scheme == "https", url.host() == Self.host else { throw AppStoreConnectError.invalidResponse }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(try AppStoreConnectToken.make(credentials))", forHTTPHeaderField: "Authorization")
+        let (data, status) = try await transport.send(request)
+
+        guard status == 200 else {
+            if status == 401 { throw AppStoreConnectError.unauthorized }
+            let first = (try? JSONDecoder().decode(Failure.self, from: data))?.errors.first
+            throw AppStoreConnectError.server(status: status, message: first?.detail ?? first?.title ?? "Request failed")
+        }
+        guard let page = try? JSONDecoder().decode(Page.self, from: data) else {
+            throw AppStoreConnectError.invalidResponse
+        }
+        return page
+    }
+
+    private static func date(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        if let date = try? Date(value, strategy: .iso8601) { return date }
+        return try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    }
+}

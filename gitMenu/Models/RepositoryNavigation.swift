@@ -1,6 +1,7 @@
 import Foundation
 
 enum RepositoryDetailMode: String, CaseIterable, Identifiable {
+    case overview = "Overview"
     case history = "History"
     case architecture = "Architecture"
 
