@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Visibility and App Store links of every known repository.
@@ -66,7 +67,7 @@ struct RepositorySettingsView: View {
         }
         .padding(16)
         .sheet(item: $mapped) { repository in
-            AppStoreMappingSheet(store: store, repository: repository)
+            AppStoreMappingSheet(releases: store.releases, repository: repository)
         }
     }
 
@@ -105,3 +106,4 @@ struct RepositorySettingsView: View {
         }
     }
 }
+#endif

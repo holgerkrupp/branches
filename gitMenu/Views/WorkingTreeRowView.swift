@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 struct WorkingTreeRowView: View {
@@ -64,3 +65,4 @@ struct WorkingTreeRowView: View {
         .accessibilityLabel("\(status.summaryText), working tree")
     }
 }
+#endif

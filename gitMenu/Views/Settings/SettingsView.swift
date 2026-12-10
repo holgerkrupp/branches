@@ -1,3 +1,4 @@
+#if os(macOS)
 import StoreKit
 import SwiftUI
 
@@ -27,8 +28,12 @@ struct SettingsView: View {
     private var accounts: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                GitHubAccountSettingsView(store: store)
-                AppStoreConnectSettingsView(store: store)
+                GitHubAccountSettingsView(releases: store.releases) {
+                    await store.releases.refreshGitHub(store.repositories)
+                }
+                AppStoreConnectSettingsView(releases: store.releases) {
+                    await store.releases.synchronize(store.visibleRepositories)
+                }
                 Divider()
                 header
                 subscriptionCard
@@ -237,3 +242,4 @@ struct ArchitectureSettingsView: View {
         }
     }
 }
+#endif

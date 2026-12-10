@@ -1,5 +1,5 @@
 import Foundation
-#if SWIFT_PACKAGE
+#if os(macOS) && SWIFT_PACKAGE
 import ArchitectureServices
 #endif
 
@@ -15,9 +15,10 @@ nonisolated public struct ReleaseCommitFinder: Sendable {
     private static let messageLimit = 500
     private static let projectChangeLimit = 60
 
-    private let git = GitCommandRunner()
-
     public init() {}
+
+    #if os(macOS)
+    private let git = GitCommandRunner()
 
     public func find(version: String, on reference: String, in url: URL) async -> (commit: String, source: ReleaseSource)? {
         if let commit = await commitNaming(version, on: reference, in: url) { return (commit, .commitMessage) }
@@ -39,6 +40,8 @@ nonisolated public struct ReleaseCommitFinder: Sendable {
         return nil
     }
 
+    #endif
+
     /// Matches subjects such as "Release 1.2", "v1.2 (14)" or "Bump version to 1.2",
     /// but not a dependency update or a mere reference to an older version.
     public static func matcher(for version: String) -> (String) -> Bool {
@@ -57,6 +60,7 @@ nonisolated public struct ReleaseCommitFinder: Sendable {
         }
     }
 
+    #if os(macOS)
     /// The commit that changed an Xcode project, xcconfig or Info.plist to the version.
     private func commitSetting(_ version: String, on reference: String, in url: URL) async -> String? {
         guard let log = try? await git.string([
@@ -100,4 +104,5 @@ nonisolated public struct ReleaseCommitFinder: Sendable {
         }
         return (added, removed)
     }
+    #endif
 }

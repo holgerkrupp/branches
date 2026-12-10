@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import QuickLookThumbnailing
 import SwiftUI
@@ -60,3 +61,4 @@ struct RepositoryIconView<Placeholder: View>: View {
         }
     }
 }
+#endif

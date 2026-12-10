@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Chooses the app and release tag format for a repository. Platforms are detected.
 struct AppStoreMappingSheet: View {
-    let store: GitMenuStore
+    let releases: ReleaseStore
     let repository: Repository
 
     @Environment(\.dismiss) private var dismiss
@@ -19,10 +19,10 @@ struct AppStoreMappingSheet: View {
                     Picker("App", selection: $appID) {
                         Text("None").tag("")
                         // Keeps the saved choice visible while the list loads.
-                        if let saved = store.releases.mapping(for: repository), !store.releases.apps.contains(where: { $0.id == saved.appID }) {
+                        if let saved = releases.mapping(for: repository), !releases.apps.contains(where: { $0.id == saved.appID }) {
                             Text(saved.appName).tag(saved.appID)
                         }
-                        ForEach(store.releases.apps) { app in
+                        ForEach(releases.apps) { app in
                             Text("\(app.name) — \(app.bundleID)").tag(app.id)
                         }
                     }
@@ -45,15 +45,15 @@ struct AppStoreMappingSheet: View {
             .formStyle(.grouped)
 
             HStack {
-                if store.releases.mapping(for: repository) != nil {
+                if releases.mapping(for: repository) != nil {
                     Button("Remove Link", role: .destructive) { save(nil) }
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    let existing = store.releases.mapping(for: repository)
-                    let name = store.releases.apps.first { $0.id == appID }?.name ?? existing?.appName ?? appID
+                    let existing = releases.mapping(for: repository)
+                    let name = releases.apps.first { $0.id == appID }?.name ?? existing?.appName ?? appID
                     save(AppStoreMapping(
                         appID: appID,
                         appName: name,
@@ -66,17 +66,19 @@ struct AppStoreMappingSheet: View {
             }
             .padding()
         }
+        #if os(macOS)
         .frame(width: 480, height: 390)
+        #endif
         .task {
-            if let mapping = store.releases.mapping(for: repository) {
+            if let mapping = releases.mapping(for: repository) {
                 appID = mapping.appID
                 tagFormat = mapping.tagFormat
                 branch = mapping.branch ?? ""
             }
-            guard store.releases.apps.isEmpty else { return }
+            guard releases.apps.isEmpty else { return }
             isLoading = true
             do {
-                try await store.releases.loadApps()
+                try await releases.loadApps()
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -85,7 +87,7 @@ struct AppStoreMappingSheet: View {
     }
 
     private func save(_ mapping: AppStoreMapping?) {
-        let releases = store.releases, repository = repository
+        let releases = releases, repository = repository
         Task { await releases.setMapping(mapping, for: repository) }
         dismiss()
     }

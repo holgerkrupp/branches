@@ -1,6 +1,4 @@
-import AppKit
-import ServiceManagement
-import SwiftUI
+import Foundation
 
 enum AppPreferences {
     static let refreshIntervalKey = "refreshIntervalMinutes"
@@ -18,6 +16,11 @@ enum AppPreferences {
         UserDefaults.standard.object(forKey: showDockIconKey) as? Bool ?? true
     }
 }
+
+#if os(macOS)
+import AppKit
+import ServiceManagement
+import SwiftUI
 
 enum LaunchAtStartup {
     static var isEnabled: Bool {
@@ -93,3 +96,4 @@ extension View {
         background(ActivationPolicyWindowObserver())
     }
 }
+#endif

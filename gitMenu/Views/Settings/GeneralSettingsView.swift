@@ -1,3 +1,4 @@
+#if os(macOS)
 import ServiceManagement
 import SwiftUI
 
@@ -75,3 +76,4 @@ struct GeneralSettingsView: View {
         }
     }
 }
+#endif

@@ -1,7 +1,11 @@
-import AppKit
 import Foundation
 import Observation
 import StoreKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 enum RemoteFeature: String {
     case browse
@@ -245,7 +249,11 @@ final class SubscriptionManager {
             return
         }
 
+        #if os(macOS)
         NSWorkspace.shared.open(url)
+        #else
+        UIApplication.shared.open(url)
+        #endif
     }
 
     private func completeUnlockFlow() {

@@ -1,21 +1,22 @@
-import AppKit
 import SwiftUI
 
 /// App Store Connect release information of a linked repository.
 struct AppStorePanelView: View {
-    let store: GitMenuStore
+    let releases: ReleaseStore
     let repository: Repository
     let mapping: AppStoreMapping
     let onEdit: () -> Void
 
+    @Environment(\.openURL) private var openURL
+
     var body: some View {
-        let status = store.releases.status(for: repository)
+        let status = releases.status(for: repository)
 
         Section("App Store — \(mapping.appName)") {
-            if let error = store.releases.errors[repository.stableKey] {
+            if let error = releases.errors[repository.stableKey] {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
             }
-            if !store.releases.hasAppStoreCredentials {
+            if !releases.hasAppStoreCredentials {
                 Text("Add an App Store Connect key in Settings to update this.").foregroundStyle(.secondary)
             }
             if let status, status.platforms.isEmpty {
@@ -24,21 +25,21 @@ struct AppStorePanelView: View {
                 Text("Not fetched yet.").foregroundStyle(.secondary)
             }
 
-            HStack {
+            AdaptiveStack {
                 Button("Open App Store Connect") {
                     if let url = URL(string: "https://appstoreconnect.apple.com/apps/\(mapping.appID)/distribution") {
-                        NSWorkspace.shared.open(url)
+                        openURL(url)
                     }
                 }
                 Button("Edit Mapping…", action: onEdit)
-                Spacer()
+                Spacer(minLength: 0)
                 if let fetched = status?.fetchedAt {
                     Text("Updated \(fetched.formatted(.relative(presentation: .named)))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Button("Refresh") { Task { await store.releases.synchronize([repository]) } }
-                    .disabled(store.releases.isSyncing || !store.releases.hasAppStoreCredentials)
+                Button("Refresh") { Task { await releases.synchronize([repository]) } }
+                    .disabled(releases.isSyncing || !releases.hasAppStoreCredentials)
             }
         }
 

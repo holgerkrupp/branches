@@ -3,14 +3,14 @@ import UniformTypeIdentifiers
 
 /// The GitHub token: validated, kept in the Keychain, removable.
 struct GitHubAccountSettingsView: View {
-    let store: GitMenuStore
+    let releases: ReleaseStore
+    /// Runs after signing in, to fetch the account's repositories.
+    let onSignedIn: () async -> Void
 
     @State private var token = ""
     @State private var isWorking = false
 
     var body: some View {
-        let releases = store.releases
-
         GroupBox("GitHub") {
             VStack(alignment: .leading, spacing: 8) {
                 if let login = releases.githubLogin {
@@ -44,10 +44,10 @@ struct GitHubAccountSettingsView: View {
         let value = token
         isWorking = true
         Task {
-            await store.releases.connectGitHub(token: value)
-            if store.releases.githubLogin != nil {
+            await releases.connectGitHub(token: value)
+            if releases.githubLogin != nil {
                 token = ""
-                await store.releases.refreshGitHub(store.repositories)
+                await onSignedIn()
             }
             isWorking = false
         }
@@ -56,7 +56,8 @@ struct GitHubAccountSettingsView: View {
 
 /// Optional App Store Connect API key, kept in the Keychain.
 struct AppStoreConnectSettingsView: View {
-    let store: GitMenuStore
+    let releases: ReleaseStore
+    let onSaved: () async -> Void
 
     @State private var issuerID = ""
     @State private var keyID = ""
@@ -67,8 +68,6 @@ struct AppStoreConnectSettingsView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        let releases = store.releases
-
         GroupBox("App Store Connect (Optional)") {
             VStack(alignment: .leading, spacing: 8) {
                 if let key = releases.appStoreKey {
@@ -135,10 +134,10 @@ struct AppStoreConnectSettingsView: View {
         errorMessage = nil
         Task {
             do {
-                try await store.releases.saveAppStoreCredentials(credentials)
+                try await releases.saveAppStoreCredentials(credentials)
                 privateKey = ""
                 keyFileName = ""
-                await store.releases.synchronize(store.visibleRepositories)
+                await onSaved()
             } catch {
                 errorMessage = error.localizedDescription
             }

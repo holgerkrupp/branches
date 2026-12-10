@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Repositories that are known but not added on this Mac: synced from another Mac, or
@@ -90,3 +91,4 @@ struct RemoteRepositorySections: View {
         .selectionDisabled()
     }
 }
+#endif

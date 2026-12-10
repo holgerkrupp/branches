@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// An app's icon from App Store Connect, or from its linked repository.
@@ -8,11 +7,15 @@ struct AppIconView: View {
     let size: CGFloat
 
     var body: some View {
+        #if os(macOS)
         if let repository {
             RepositoryIconView(repository: repository, size: size) { storeIcon }
         } else {
             storeIcon.frame(width: size, height: size).accessibilityHidden(true)
         }
+        #else
+        storeIcon.frame(width: size, height: size).accessibilityHidden(true)
+        #endif
     }
 
     private var storeIcon: some View {
@@ -30,16 +33,15 @@ struct AppIconView: View {
 
 /// Every app of the App Store Connect account, linked to a repository or not.
 struct AppListView: View {
-    let store: GitMenuStore
+    let releases: ReleaseStore
+    let linkedRepository: (String) -> Repository?
     let apps: [AppStoreApp]
     @Binding var selection: String?
-
-    private var releases: ReleaseStore { store.releases }
 
     var body: some View {
         List(selection: $selection) {
             ForEach(apps) { app in
-                let repository = store.linkedRepository(for: app.id)
+                let repository = linkedRepository(app.id)
                 HStack(spacing: 8) {
                     AppIconView(url: releases.appIcons[app.id], repository: repository, size: 28)
                     VStack(alignment: .leading, spacing: 1) {
@@ -66,13 +68,14 @@ struct AppListView: View {
 
 /// Release state of an app that has no repository yet.
 struct AppDetailView: View {
-    let store: GitMenuStore
+    let releases: ReleaseStore
+    let repositories: [Repository]
     let app: AppStoreApp
 
-    private var releases: ReleaseStore { store.releases }
+    @Environment(\.openURL) private var openURL
 
     private var linkable: [Repository] {
-        store.visibleRepositories
+        repositories
             .filter { releases.mapping(for: $0) == nil }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -89,7 +92,7 @@ struct AppDetailView: View {
                         Text(app.bundleID).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                 }
-                HStack {
+                AdaptiveStack {
                     Menu("Link to Repository") {
                         ForEach(linkable) { repository in
                             Button(repository.name) {
@@ -102,7 +105,7 @@ struct AppDetailView: View {
                     .disabled(linkable.isEmpty)
                     Button("Open App Store Connect") {
                         if let url = URL(string: "https://appstoreconnect.apple.com/apps/\(app.id)/distribution") {
-                            NSWorkspace.shared.open(url)
+                            openURL(url)
                         }
                     }
                 }

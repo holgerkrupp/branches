@@ -1,3 +1,4 @@
+#if os(macOS)
 import CryptoKit
 import Foundation
 #if SWIFT_PACKAGE
@@ -106,3 +107,4 @@ public actor ArchitectureCache {
         }
     }
 }
+#endif

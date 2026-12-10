@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Overview, History, Architecture and Issues of the selected repository.
@@ -36,7 +37,7 @@ struct RepositoryDetailView: View {
             switch mode {
             case .issues:
                 if let gitHubName {
-                    IssuesView(store: store, fullName: gitHubName)
+                    IssuesView(releases: store.releases, fullName: gitHubName)
                         .id(gitHubName)
                 }
             case .overview:
@@ -114,3 +115,4 @@ struct RepositoryDetailView: View {
         .help("Compare the shown revision with an earlier one")
     }
 }
+#endif

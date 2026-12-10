@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// The add, browse and clone flows shared by the popover and the main window.
@@ -34,3 +35,4 @@ struct RepositoryActions {
         store.addRemoteRepository(from: remoteURL)
     }
 }
+#endif

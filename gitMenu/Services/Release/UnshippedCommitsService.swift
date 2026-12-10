@@ -1,5 +1,5 @@
 import Foundation
-#if SWIFT_PACKAGE
+#if os(macOS) && SWIFT_PACKAGE
 import ArchitectureServices
 #endif
 
@@ -34,6 +34,7 @@ nonisolated public enum UnshippedState: Equatable, Sendable {
     }
 }
 
+#if os(macOS)
 /// Counts the commits on the tracked branch that the live release does not contain.
 nonisolated public struct UnshippedCommitsService: Sendable {
     private let git = GitCommandRunner()
@@ -91,3 +92,4 @@ nonisolated public struct UnshippedCommitsService: Sendable {
         return output?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+#endif

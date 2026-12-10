@@ -6,6 +6,7 @@ nonisolated public struct GitHubRepository: Codable, Hashable, Sendable, Identif
     public let isFork: Bool
     public let isArchived: Bool
     public let cloneURL: String
+    public var defaultBranch: String?
 
     public var id: String { fullName.lowercased() }
 
@@ -17,7 +18,7 @@ nonisolated public struct GitHubRepository: Codable, Hashable, Sendable, Identif
     }
 
     enum CodingKeys: String, CodingKey {
-        case fullName = "full_name", isFork = "fork", isArchived = "archived", cloneURL = "clone_url"
+        case fullName = "full_name", isFork = "fork", isArchived = "archived", cloneURL = "clone_url", defaultBranch = "default_branch"
     }
 }
 

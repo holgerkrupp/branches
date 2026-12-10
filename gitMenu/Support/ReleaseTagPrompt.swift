@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// Asks for a tag name: typed freely, or picked from recent App Store submissions.
@@ -58,3 +59,4 @@ enum ReleaseTagPrompt {
         return (name, canPush && pushButton.state == .on)
     }
 }
+#endif

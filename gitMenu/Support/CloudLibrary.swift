@@ -1,6 +1,8 @@
 import CloudKit
 import Foundation
+#if os(macOS)
 import Security
+#endif
 import SwiftData
 
 /// Opens the library, synced through iCloud when this build is allowed to.
@@ -28,10 +30,15 @@ enum CloudLibrary {
     }
 
     private static var isEntitled: Bool {
+        #if os(iOS)
+        // The entitlement cannot be inspected here; every build includes it.
+        return true
+        #else
         guard let task = SecTaskCreateFromSelf(nil),
               let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-container-identifiers" as CFString, nil)
         else { return false }
         return (value as? [String])?.contains(containerID) == true
+        #endif
     }
 
     static func statusDescription() async -> String {

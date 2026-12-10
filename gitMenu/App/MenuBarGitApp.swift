@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 @main
@@ -72,3 +73,4 @@ struct MenuBarGitApp: App {
         }
     }
 }
+#endif

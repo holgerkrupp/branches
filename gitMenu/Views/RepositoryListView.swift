@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import AppKit
 
@@ -227,3 +228,4 @@ struct RepositoryListView: View {
         }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import CryptoKit
 import Foundation
 
@@ -1274,3 +1275,4 @@ private extension FileManager {
         return contents.contains { $0.pathExtension.lowercased() == pathExtension.lowercased() }
     }
 }
+#endif

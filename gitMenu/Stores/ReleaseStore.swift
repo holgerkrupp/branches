@@ -185,6 +185,10 @@ final class ReleaseStore {
         GitHubClient.fullName(of: repository.originWebURL).flatMap { state.metadata[$0.lowercased()] }
     }
 
+    func metadata(forFullName name: String) -> GitHubRepository? {
+        state.metadata[name.lowercased()]
+    }
+
     func isFiltered(_ repository: Repository) -> Bool {
         guard let metadata = metadata(for: repository) else { return false }
         return state.hidesForks && metadata.isFork || state.hidesArchived && metadata.isArchived
@@ -226,6 +230,18 @@ final class ReleaseStore {
 
     private var readingClient: GitHubClient {
         GitHubClient(token: secrets.read(Secret.github), transport: transport)
+    }
+
+    func gitHubBranches(_ fullName: String) async throws -> [String] {
+        try await readingClient.branches(fullName)
+    }
+
+    func gitHubCommits(_ fullName: String, branch: String) async throws -> [GitHubCommit] {
+        try await readingClient.commits(fullName, branch: branch)
+    }
+
+    func gitHubRepository(_ fullName: String) async throws -> GitHubRepository {
+        try await readingClient.repository(fullName)
     }
 
     func loadIssues(_ fullName: String, state: String) async throws {
@@ -422,16 +438,22 @@ final class ReleaseStore {
                   let branch = mapping.branch ?? repository.defaultBranchName else { continue }
             var states: [AppStorePlatform: UnshippedState] = [:]
             for platform in status.platforms {
-                states[platform.platform] = await UnshippedCommitsService().unshipped(
-                    at: repository.url,
-                    isRemote: repository.source.isRemote,
-                    branch: branch,
-                    mapping: mapping,
-                    live: platform.live
-                )
+                states[platform.platform] = await unshipped(repository, branch: branch, mapping: mapping, live: platform.live)
             }
             unshipped[repository.stableKey] = states
         }
+    }
+
+    private func unshipped(_ repository: Repository, branch: String, mapping: AppStoreMapping, live: AppStoreVersion?) async -> UnshippedState? {
+        #if os(macOS)
+        return await UnshippedCommitsService().unshipped(
+            at: repository.url, isRemote: repository.source.isRemote, branch: branch, mapping: mapping, live: live
+        )
+        #else
+        // There is no Git here; ask GitHub.
+        guard let name = GitHubClient.fullName(of: repository.originWebURL) else { return nil }
+        return try? await readingClient.unshipped(name, branch: branch, mapping: mapping, live: live)
+        #endif
     }
 
     // MARK: - Notifications

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Observation
 import SwiftUI
 
@@ -938,3 +939,4 @@ private struct UnloadedRepository {
 nonisolated private struct RestoredRepositories: Sendable {
     let repositories: [Repository]
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -13,10 +14,12 @@ struct OverviewView: View {
     var body: some View {
         Form {
             if let mapping = releases.mapping(for: repository) {
-                AppStorePanelView(store: store, repository: repository, mapping: mapping) {
+                AppStorePanelView(releases: releases, repository: repository, mapping: mapping) {
                     isEditingMapping = true
                 }
-                unshippedSection
+                UnshippedSections(releases: releases, repository: repository) { id, message, detail in
+                    commitRow(id: id, message: message, detail: detail)
+                }
             }
 
             Section("Git") {
@@ -53,73 +56,10 @@ struct OverviewView: View {
         }
         .formStyle(.grouped)
         .sheet(isPresented: $isEditingMapping) {
-            AppStoreMappingSheet(store: store, repository: repository)
+            AppStoreMappingSheet(releases: releases, repository: repository)
         }
         .task(id: repository.id) {
             await releases.updateUnshipped([repository])
-        }
-    }
-
-    /// Platforms that shipped the same release share one section.
-    private var unshippedGroups: [(platforms: [AppStorePlatform], state: UnshippedState)] {
-        let states = releases.unshippedStates(for: repository)
-        var groups: [(platforms: [AppStorePlatform], state: UnshippedState)] = []
-        for platform in AppStorePlatform.allCases {
-            guard let state = states[platform] else { continue }
-            if let index = groups.firstIndex(where: { $0.state == state }) {
-                groups[index].platforms.append(platform)
-            } else {
-                groups.append(([platform], state))
-            }
-        }
-        return groups
-    }
-
-    private var unshippedSection: some View {
-        ForEach(unshippedGroups, id: \.platforms) { group in
-            unshippedSection(group.state, platforms: group.platforms.map(\.title).joined(separator: ", "))
-        }
-    }
-
-    @ViewBuilder
-    private func unshippedSection(_ state: UnshippedState, platforms: String) -> some View {
-        switch state {
-        case let .commits(unshipped):
-            let since = unshipped.source == .tag ? unshipped.base : String(unshipped.base.prefix(7))
-            Section("\(platforms): Unshipped Commits (\(unshipped.count)) — \(since) to \(unshipped.branch)") {
-                if unshipped.source != .tag {
-                    Text(unshipped.source == .commitMessage
-                         ? "No release tag. Counted from the commit whose message names \(unshipped.version)."
-                         : "No release tag. Counted from the commit that set the project version to \(unshipped.version).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let web = repository.originWebURL, unshipped.count > 0 {
-                    Link("Compare on the Web", destination: RepositoryWebLinks.compare(from: unshipped.base, to: unshipped.branch, base: web))
-                }
-                ForEach(unshipped.commits) { commit in
-                    commitRow(id: commit.id, message: commit.message, detail: "\(commit.author) · \(commit.date)")
-                }
-                if unshipped.count > unshipped.commits.count {
-                    Text("\(unshipped.count - unshipped.commits.count) older commits not shown").foregroundStyle(.secondary)
-                }
-                if unshipped.count == 0 {
-                    Text("Everything on \(unshipped.branch) has shipped.").foregroundStyle(.secondary)
-                }
-            }
-        case let .releaseNotFound(tag, version):
-            Section("\(platforms): Unshipped Commits") {
-                Text("No tag “\(tag)”, and no recent commit message or project change names version \(version). Tag the released commit, fetch tags, or change the tag format.")
-                    .foregroundStyle(.secondary)
-            }
-        case let .branchNotFound(branch):
-            Section("\(platforms): Unshipped Commits") {
-                Text("Branch “\(branch)” was not found.").foregroundStyle(.secondary)
-            }
-        case .noLiveRelease:
-            Section("\(platforms): Unshipped Commits") {
-                Text("No version is live on the App Store yet.").foregroundStyle(.secondary)
-            }
         }
     }
 
@@ -148,3 +88,4 @@ struct OverviewView: View {
         }
     }
 }
+#endif

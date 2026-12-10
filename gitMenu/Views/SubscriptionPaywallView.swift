@@ -10,6 +10,14 @@ struct SubscriptionPaywallView: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        content.frame(width: 430)
+        #else
+        ScrollView { content }
+        #endif
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Remote Git Pro")
@@ -25,6 +33,7 @@ struct SubscriptionPaywallView: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
+                #if os(macOS)
                 paywallFeatureRow(
                     title: "Browse remote repos",
                     detail: "Inspect hosted repositories without cloning."
@@ -37,6 +46,16 @@ struct SubscriptionPaywallView: View {
                     title: "Local stays free",
                     detail: "Opening, refreshing, committing, branching, and local history stay unlocked."
                 )
+                #else
+                paywallFeatureRow(
+                    title: "Add GitHub repositories",
+                    detail: "Add repositories from your account to this device."
+                )
+                paywallFeatureRow(
+                    title: "Remote history",
+                    detail: "Browse branches and commits without a local copy."
+                )
+                #endif
             }
 
             if let feature = subscriptionManager.paywallFeature {
@@ -143,7 +162,6 @@ struct SubscriptionPaywallView: View {
             .font(.system(size: 12.5, weight: .medium))
         }
         .padding(22)
-        .frame(width: 430)
     }
 
     static let privacyPolicyURL = URL(string: "https://extremelysuccessfulapps.com/privacy.txt")!

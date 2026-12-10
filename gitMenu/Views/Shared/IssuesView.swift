@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The repository's GitHub issues: a list and the selected issue with its comments.
 struct IssuesView: View {
-    let store: GitMenuStore
+    let releases: ReleaseStore
     let fullName: String
 
     @State private var state = "open"
@@ -11,7 +11,6 @@ struct IssuesView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
 
-    private var releases: ReleaseStore { store.releases }
     private var all: [GitHubIssue]? { releases.issueLists["\(fullName)|\(state)"] }
 
     private var issues: [GitHubIssue] {
@@ -21,7 +20,40 @@ struct IssuesView: View {
         }
     }
 
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
+    private var isCompact: Bool {
+        #if os(iOS)
+        sizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
+        if isCompact {
+            VStack(spacing: 8) {
+                controls
+                List {
+                    ForEach(issues) { issue in
+                        NavigationLink {
+                            IssueDetailView(releases: releases, fullName: fullName, issue: issue)
+                        } label: {
+                            row(issue)
+                        }
+                    }
+                }
+                .overlay { status }
+            }
+            .task(id: state) { await load() }
+        } else {
+            columns
+        }
+    }
+
+    private var columns: some View {
         HStack(spacing: 0) {
             VStack(spacing: 8) {
                 controls
@@ -30,7 +62,7 @@ struct IssuesView: View {
             .frame(width: 320)
             Divider()
             if let issue = (all ?? []).first(where: { $0.number == selection }) {
-                IssueDetailView(store: store, fullName: fullName, issue: issue)
+                IssueDetailView(releases: releases, fullName: fullName, issue: issue)
                     .id(issue.number)
             } else {
                 ContentUnavailableView("Select an Issue", systemImage: "smallcircle.filled.circle")
@@ -70,28 +102,34 @@ struct IssuesView: View {
     private var list: some View {
         List(selection: $selection) {
             ForEach(issues) { issue in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(issue.title).lineLimit(2)
-                    HStack(spacing: 6) {
-                        Text("#\(issue.number)")
-                        if issue.commentCount > 0 {
-                            Label("\(issue.commentCount)", systemImage: "bubble")
-                                .labelStyle(.titleAndIcon)
-                        }
-                        ForEach(issue.labels.prefix(3), id: \.name) { IssueLabelView(label: $0) }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                .tag(issue.number)
+                row(issue).tag(issue.number)
             }
         }
-        .overlay {
-            if let errorMessage {
-                Text(errorMessage).foregroundStyle(.red).multilineTextAlignment(.center).padding()
-            } else if all != nil, issues.isEmpty {
-                Text(search.isEmpty ? "No \(state) issues" : "No matching issues").foregroundStyle(.secondary)
+        .overlay { status }
+    }
+
+    private func row(_ issue: GitHubIssue) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(issue.title).lineLimit(2)
+            HStack(spacing: 6) {
+                Text("#\(issue.number)")
+                if issue.commentCount > 0 {
+                    Label("\(issue.commentCount)", systemImage: "bubble")
+                        .labelStyle(.titleAndIcon)
+                }
+                ForEach(issue.labels.prefix(3), id: \.name) { IssueLabelView(label: $0) }
             }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if let errorMessage {
+            Text(errorMessage).foregroundStyle(.red).multilineTextAlignment(.center).padding()
+        } else if all != nil, issues.isEmpty {
+            Text(search.isEmpty ? "No \(state) issues" : "No matching issues").foregroundStyle(.secondary)
         }
     }
 
@@ -128,8 +166,8 @@ private struct IssueLabelView: View {
     }
 }
 
-private struct IssueDetailView: View {
-    let store: GitMenuStore
+struct IssueDetailView: View {
+    let releases: ReleaseStore
     let fullName: String
     let issue: GitHubIssue
 
@@ -142,13 +180,13 @@ private struct IssueDetailView: View {
                 Text("\(issue.title) #\(issue.number)")
                     .font(.title2.weight(.semibold))
                     .textSelection(.enabled)
-                HStack(spacing: 8) {
+                AdaptiveStack {
                     Label(issue.isOpen ? "Open" : "Closed", systemImage: issue.isOpen ? "smallcircle.filled.circle" : "checkmark.circle")
                         .foregroundStyle(issue.isOpen ? .green : .purple)
                     Text("\(issue.user?.login ?? "Unknown") · \(day(issue.createdAt))")
                         .foregroundStyle(.secondary)
                     ForEach(issue.labels, id: \.name) { IssueLabelView(label: $0) }
-                    Spacer()
+                    Spacer(minLength: 0)
                     Link("Open on GitHub", destination: issue.webURL)
                 }
                 .font(.callout)
@@ -180,7 +218,7 @@ private struct IssueDetailView: View {
         .task {
             guard issue.commentCount > 0 else { return }
             do {
-                comments = try await store.releases.comments(fullName, issue: issue.number)
+                comments = try await releases.comments(fullName, issue: issue.number)
             } catch {
                 if !Task.isCancelled { errorMessage = error.localizedDescription }
             }

@@ -1,26 +1,5 @@
+#if os(macOS)
 import SwiftUI
-
-enum SidebarFilter: String, CaseIterable, Identifiable {
-    case all = "All"
-    case unshipped = "Unshipped"
-    case linked = "Linked"
-
-    var id: String { rawValue }
-}
-
-enum RepositorySort: String, CaseIterable, Identifiable {
-    case name = "Name"
-    case releaseDate = "Release Date"
-
-    var id: String { rawValue }
-}
-
-enum SidebarTab: String, CaseIterable, Identifiable {
-    case repositories = "Repositories"
-    case apps = "Apps"
-
-    var id: String { rawValue }
-}
 
 /// Full window over the same store as the menu bar popover.
 struct MainWindowView: View {
@@ -189,7 +168,7 @@ struct MainWindowView: View {
                     Button("Open Settings") { openSettings() }
                 }
             } else {
-                AppListView(store: store, apps: apps, selection: $selectedAppID)
+                AppListView(releases: store.releases, linkedRepository: { store.linkedRepository(for: $0) }, apps: apps, selection: $selectedAppID)
                     .overlay {
                         if let appsError, store.releases.apps.isEmpty {
                             Text(appsError).foregroundStyle(.red).padding()
@@ -212,7 +191,7 @@ struct MainWindowView: View {
                     .navigationSubtitle(repository.path)
                     .task(id: repository.id) { store.selectRepository(repository) }
             } else {
-                AppDetailView(store: store, app: app)
+                AppDetailView(releases: store.releases, repositories: store.visibleRepositories, app: app)
                     .id(app.id)
             }
         } else {
@@ -413,60 +392,12 @@ struct MainWindowView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                ForEach(store.releases.status(for: repository)?.platforms ?? []) { platform in
-                    if let version = platform.current {
-                        HStack(spacing: 4) {
-                            Image(systemName: version.symbolName)
-                                .foregroundStyle(version.tint)
-                                .accessibilityHidden(true)
-                            Text("\(platform.platform.title) \(version.versionString) · \(version.stateTitle)")
-                                .foregroundStyle(.secondary)
-                        }
-                        .font(.caption)
-                        .lineLimit(1)
-                    }
-                }
+                ReleaseStatusLines(releases: store.releases, repository: repository)
             }
             Spacer(minLength: 4)
-            ReleaseBadge(store: store, repository: repository)
+            ReleaseBadge(releases: store.releases, repository: repository)
         }
         .help(repository.path)
     }
 }
-
-/// Unshipped commit count of a linked repository; empty otherwise.
-struct ReleaseBadge: View {
-    let store: GitMenuStore
-    let repository: Repository
-
-    var body: some View {
-        let count = store.releases.unshippedCount(for: repository)
-        if count > 0 {
-            let detail = AppStorePlatform.allCases.compactMap { platform in
-                store.releases.unshippedStates(for: repository)[platform]?.count.map { "\(platform.title): \($0)" }
-            }.joined(separator: ", ")
-            Text("↑\(count)")
-                .font(.caption.monospacedDigit().weight(.semibold))
-                .padding(.horizontal, 5)
-                .background(Color.orange.opacity(0.2), in: Capsule())
-                .help("Unshipped commits — \(detail)")
-                .accessibilityLabel("Unshipped commits, \(detail)")
-        }
-    }
-}
-
-extension AppStoreVersion {
-    var symbolName: String {
-        if isLive { return "checkmark.circle.fill" }
-        if state.contains("REJECTED") || state == "INVALID_BINARY" { return "xmark.octagon.fill" }
-        if state.contains("REVIEW") { return "clock.fill" }
-        return "pencil.circle.fill"
-    }
-
-    var tint: Color {
-        if isLive { return .green }
-        if state.contains("REJECTED") || state == "INVALID_BINARY" { return .red }
-        if state.contains("REVIEW") { return .orange }
-        return .secondary
-    }
-}
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import AppKit
 import ServiceManagement
@@ -328,3 +329,4 @@ struct GitPopoverView: View {
     )
         .frame(width: 500, height: 720)
 }
+#endif
