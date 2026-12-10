@@ -222,9 +222,11 @@ struct ArchitectureView: View {
 
         do {
             let result = try await Task.detached(priority: .userInitiated) {
-                let analysis = try await SwiftRepositoryAnalyzer().analyze(at: url)
-                let graph = try await DeterministicRepositoryArchitectureService().build(from: analysis)
-                let nodes = graph.components.map {
+                let snapshot = try await RepositorySnapshotService().snapshot(at: url)
+                let analysis = try await SwiftRepositoryAnalyzer().analyze(snapshot)
+                let graph = try await DeterministicRepositoryArchitectureService().build(from: snapshot, analysis: analysis)
+                let containers = Set(graph.components.compactMap(\.parentID))
+                let nodes = graph.components.filter { !containers.contains($0.id) }.map {
                     ArchitectureNode(id: $0.id, size: CGSize(width: 220, height: 84))
                 }
                 let edges = graph.relationships.map {

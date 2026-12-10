@@ -1,31 +1,187 @@
 import Foundation
+import SwiftParser
+import SwiftSyntax
 #if SWIFT_PACKAGE
 import GitMenuArchitecture
 #endif
 
-public protocol RepositoryAnalyzer: Sendable { func analyze(at url: URL, options: RepositoryAnalysisOptions) async throws -> RepositoryAnalysis }
-public struct SwiftRepositoryAnalyzer: RepositoryAnalyzer, Sendable {
+nonisolated public protocol RepositoryAnalyzer: Sendable {
+    func analyze(_ snapshot: RepositorySnapshot) async throws -> RepositoryAnalysis
+}
+
+/// Parses Swift sources with SwiftSyntax. The parser recovers from invalid code, so a
+/// broken file lowers confidence instead of failing the repository.
+nonisolated public struct SwiftRepositoryAnalyzer: RepositoryAnalyzer {
+    private let snapshots = RepositorySnapshotService()
+
     public init() {}
-    public func analyze(at url: URL, options: RepositoryAnalysisOptions = .init()) async throws -> RepositoryAnalysis {
-        let root=url.resolvingSymlinksInPath().standardizedFileURL; var files:[RepositoryAnalysisFile]=[]; var omitted=0; var failed=0; var total:Int64=0
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .fileSizeKey]
-        let e=FileManager.default.enumerator(at: root, includingPropertiesForKeys:keys, options:[.skipsHiddenFiles,.skipsPackageDescendants])
-        while let item=e?.nextObject() as? URL {
+
+    @concurrent
+    public func analyze(_ snapshot: RepositorySnapshot) async throws -> RepositoryAnalysis {
+        let sources = snapshot.files.filter { $0.path.hasSuffix(".swift") }
+        let projects = snapshot.files.filter {
+            $0.path.hasSuffix("project.pbxproj") || ($0.path as NSString).lastPathComponent == "Package.swift"
+        }
+        let contents = try await snapshots.contents(of: sources + projects.filter { !$0.path.hasSuffix(".swift") }, in: snapshot)
+
+        var files: [RepositoryAnalysisFile] = []
+        for file in sources {
             try Task.checkCancellation()
-            let v=try? item.resourceValues(forKeys:Set(keys))
-            if v?.isDirectory == true {
-                if Self.excludedDirectoryNames.contains(item.lastPathComponent.lowercased()) { e?.skipDescendants() }
+            guard let text = contents[file.path] else {
+                files.append(RepositoryAnalysisFile(path: file.path, language: "swift", error: "Unreadable file"))
                 continue
             }
-            guard v?.isRegularFile==true else {continue}; let path=item.pathComponents.suffix(e?.level ?? 1).joined(separator:"/"); let ext=item.pathExtension.lowercased(); guard options.extensions.contains(ext) else {continue}; let size=Int64(v?.fileSize ?? 0); guard files.count<options.maxFileCount,size<=options.maxFileSizeBytes,total<=options.maxTotalBytes-size else {omitted += 1; continue}; total += size; do { files.append(Self.parse(path:path,text:try String(contentsOf:item,encoding:.utf8),ext:ext,maxReferences:options.maxReferencesPerFile)) } catch { failed += 1; files.append(RepositoryAnalysisFile(path:path,language:ext,error:error.localizedDescription)) }
+            files.append(Self.parse(path: file.path, text: text))
         }
-        return RepositoryAnalysis(rootURL:root,files:files.sorted{$0.path<$1.path},failedFileCount:failed,omittedFileCount:omitted)
+
+        var modules: [RepositoryModule] = []
+        for project in projects.sorted(by: { $0.path < $1.path }) {
+            guard let text = contents[project.path] else { continue }
+            let found = project.path.hasSuffix("project.pbxproj")
+                ? ProjectModuleReader.xcodeModules(pbxproj: text, path: project.path)
+                : ProjectModuleReader.packageModules(manifest: text, path: project.path)
+            for module in found where !modules.contains(where: { $0.name == module.name }) {
+                modules.append(module)
+            }
+        }
+
+        return RepositoryAnalysis(modules: modules.sorted { $0.name < $1.name }, files: files)
     }
-    private static let excludedDirectoryNames: Set<String> = ["build", "deriveddata", "node_modules", "pods"]
-    private static func parse(path:String,text:String,ext:String,maxReferences:Int)->RepositoryAnalysisFile {
-        let lines=text.components(separatedBy:.newlines); var symbols:[RepositorySymbol]=[]; var imports:[RepositoryImport]=[]; var refs:[RepositoryReference]=[]
-        let decl=try! NSRegularExpression(pattern:#"\b(class|struct|enum|protocol|actor|func|extension)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([^\{]+))?"#); let imp=try! NSRegularExpression(pattern:#"^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)"#); let qual=try! NSRegularExpression(pattern:#"\b([A-Z][A-Za-z0-9_]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)"#)
-        for (i,line) in lines.enumerated() { let r=NSRange(line.startIndex..<line.endIndex,in:line); if let m=decl.firstMatch(in:line,range:r),let kr=Range(m.range(at:1),in:line),let nr=Range(m.range(at:2),in:line) { let kind=RepositorySymbol.Kind(rawValue:String(line[kr])) ?? .unknown; let name=String(line[nr]); let conformances=m.range(at:3).location == NSNotFound ? [] : (Range(m.range(at:3),in:line).map{String(line[$0]).split(separator:",").map{$0.trimmingCharacters(in:.whitespaces)}.filter{!$0.isEmpty}} ?? []); symbols.append(RepositorySymbol(id:"\(path):\(kind.rawValue):\(name):\(i+1)",name:name,kind:kind,path:path,conformances:conformances,evidence:AnalysisEvidence(line:i+1,text:line.trimmingCharacters(in:.whitespaces),confidence:0.92))) }; if let m=imp.firstMatch(in:line,range:r),let nr=Range(m.range(at:1),in:line) { let n=String(line[nr]); imports.append(RepositoryImport(name:n,path:path,evidence:AnalysisEvidence(line:i+1,text:line.trimmingCharacters(in:.whitespaces),confidence:0.99))) }; if refs.count<maxReferences { for m in qual.matches(in:line,range:r) { if let a=Range(m.range(at:1),in:line),let b=Range(m.range(at:2),in:line) { refs.append(RepositoryReference(name:"\(line[a]).\(line[b])",path:path,evidence:AnalysisEvidence(line:i+1,text:line.trimmingCharacters(in:.whitespaces),confidence:0.65))) } } } }
-        return RepositoryAnalysisFile(path:path,language:ext,symbols:symbols,imports:imports,references:refs)
+
+    public static func parse(path: String, text: String) -> RepositoryAnalysisFile {
+        // Pathologically deep input can overflow the recursive-descent parser's stack.
+        var parser = Parser(text, maximumNestingLevel: 128)
+        let tree = SourceFileSyntax.parse(from: &parser)
+        let visitor = EvidenceVisitor(converter: SourceLocationConverter(fileName: path, tree: tree))
+        visitor.walk(tree)
+        return RepositoryAnalysisFile(
+            path: path,
+            language: "swift",
+            symbols: visitor.symbols,
+            imports: visitor.imports.sorted(),
+            references: visitor.references.values.sorted { ($0.line, $0.name) < ($1.line, $1.name) },
+            hasSyntaxErrors: tree.hasError
+        )
+    }
+}
+
+nonisolated private final class EvidenceVisitor: SyntaxVisitor {
+    private let converter: SourceLocationConverter
+    private(set) var symbols: [RepositorySymbol] = []
+    private(set) var imports = Set<String>()
+    /// Strongest, earliest reference per type name.
+    private(set) var references: [String: RepositoryReference] = [:]
+    private var functionDepth = 0
+    private var typeDepth = 0
+    private var genericNames = Set<String>()
+
+    init(converter: SourceLocationConverter) {
+        self.converter = converter
+        super.init(viewMode: .sourceAccurate)
+    }
+
+    private func line(_ node: some SyntaxProtocol) -> Int {
+        node.startLocation(converter: converter).line
+    }
+
+    private func add(_ name: String, _ kind: RepositoryReference.Kind, at node: some SyntaxProtocol) {
+        guard let first = name.first, first.isUppercase, !genericNames.contains(name) else { return }
+        if let existing = references[name], existing.kind >= kind { return }
+        references[name] = RepositoryReference(name: name, kind: kind, line: line(node))
+    }
+
+    private func declare(
+        _ name: String,
+        _ kind: RepositorySymbol.Kind,
+        inheritance: InheritanceClauseSyntax?,
+        attributes: AttributeListSyntax,
+        at node: some SyntaxProtocol
+    ) {
+        let inherited = inheritance?.inheritedTypes.map { $0.type.trimmedDescription } ?? []
+        symbols.append(RepositorySymbol(
+            name: name,
+            kind: kind,
+            line: line(node),
+            conformances: inherited,
+            attributes: attributes.compactMap { $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription }
+        ))
+        for type in inheritance?.inheritedTypes ?? [] {
+            if let identifier = type.type.as(IdentifierTypeSyntax.self) {
+                add(identifier.name.text, .inheritance, at: type)
+            }
+        }
+    }
+
+    override func visit(_ node: ImportDeclSyntax) -> SyntaxVisitorContinueKind {
+        if let module = node.path.first?.name.text { imports.insert(module) }
+        return .skipChildren
+    }
+
+    override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
+        declare(node.name.text, .class, inheritance: node.inheritanceClause, attributes: node.attributes, at: node)
+        typeDepth += 1
+        return .visitChildren
+    }
+    override func visitPost(_ node: ClassDeclSyntax) { typeDepth -= 1 }
+
+    override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
+        declare(node.name.text, .struct, inheritance: node.inheritanceClause, attributes: node.attributes, at: node)
+        typeDepth += 1
+        return .visitChildren
+    }
+    override func visitPost(_ node: StructDeclSyntax) { typeDepth -= 1 }
+
+    override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
+        declare(node.name.text, .enum, inheritance: node.inheritanceClause, attributes: node.attributes, at: node)
+        typeDepth += 1
+        return .visitChildren
+    }
+    override func visitPost(_ node: EnumDeclSyntax) { typeDepth -= 1 }
+
+    override func visit(_ node: ProtocolDeclSyntax) -> SyntaxVisitorContinueKind {
+        declare(node.name.text, .protocol, inheritance: node.inheritanceClause, attributes: node.attributes, at: node)
+        typeDepth += 1
+        return .visitChildren
+    }
+    override func visitPost(_ node: ProtocolDeclSyntax) { typeDepth -= 1 }
+
+    override func visit(_ node: ActorDeclSyntax) -> SyntaxVisitorContinueKind {
+        declare(node.name.text, .actor, inheritance: node.inheritanceClause, attributes: node.attributes, at: node)
+        typeDepth += 1
+        return .visitChildren
+    }
+    override func visitPost(_ node: ActorDeclSyntax) { typeDepth -= 1 }
+
+    override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
+        let name = node.extendedType.trimmedDescription
+        declare(name, .extension, inheritance: node.inheritanceClause, attributes: node.attributes, at: node)
+        add(name, .use, at: node)
+        typeDepth += 1
+        return .visitChildren
+    }
+    override func visitPost(_ node: ExtensionDeclSyntax) { typeDepth -= 1 }
+
+    override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
+        if typeDepth == 0, functionDepth == 0 {
+            declare(node.name.text, .function, inheritance: nil, attributes: node.attributes, at: node)
+        }
+        functionDepth += 1
+        return .visitChildren
+    }
+    override func visitPost(_ node: FunctionDeclSyntax) { functionDepth -= 1 }
+
+    override func visit(_ node: GenericParameterSyntax) -> SyntaxVisitorContinueKind {
+        genericNames.insert(node.name.text)
+        return .visitChildren
+    }
+
+    override func visit(_ node: IdentifierTypeSyntax) -> SyntaxVisitorContinueKind {
+        add(node.name.text, .typeAnnotation, at: node)
+        return .visitChildren
+    }
+
+    override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
+        add(node.baseName.text, .use, at: node)
+        return .visitChildren
     }
 }

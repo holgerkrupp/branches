@@ -6,9 +6,20 @@ import PackageDescription
 let package = Package(
     name: "GitMenuArchitecture",
     platforms: [.macOS(.v15)],
+    dependencies: [
+        .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0")
+    ],
     targets: [
         .target(name: "GitMenuArchitecture", path: "gitMenu/Models/Architecture"),
-        .target(name: "ArchitectureServices", dependencies: ["GitMenuArchitecture"], path: "gitMenu/Services/Architecture"),
+        .target(
+            name: "ArchitectureServices",
+            dependencies: [
+                "GitMenuArchitecture",
+                .product(name: "SwiftSyntax", package: "swift-syntax"),
+                .product(name: "SwiftParser", package: "swift-syntax")
+            ],
+            path: "gitMenu/Services/Architecture"
+        ),
         .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices"], path: "Tests")
     ],
     swiftLanguageModes: [.v5]
