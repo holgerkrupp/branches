@@ -3,7 +3,7 @@ import CoreGraphics
 
 /// A node used by `ArchitectureLayoutEngine`. These models intentionally contain
 /// no view or rendering concerns; a renderer can translate the result to any UI.
-nonisolated public struct ArchitectureNode: Identifiable, Equatable {
+nonisolated public struct ArchitectureNode: Identifiable, Equatable, Sendable {
     public let id: String
     public var size: CGSize
     public var layerHint: Int?
@@ -23,7 +23,7 @@ nonisolated extension ArchitectureNode {
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && same(lhs.size, rhs.size) && lhs.layerHint == rhs.layerHint }
 }
 
-nonisolated public struct ArchitectureEdge: Identifiable, Equatable {
+nonisolated public struct ArchitectureEdge: Identifiable, Equatable, Sendable {
     public let id: String
     public let source: String
     public let destination: String
@@ -35,7 +35,7 @@ nonisolated public struct ArchitectureEdge: Identifiable, Equatable {
     }
 }
 
-nonisolated public struct ArchitectureGroup: Identifiable, Equatable {
+nonisolated public struct ArchitectureGroup: Identifiable, Equatable, Sendable {
     public let id: String
     public var nodeIDs: [String]
     public var groupIDs: [String]
@@ -49,7 +49,7 @@ nonisolated public struct ArchitectureGroup: Identifiable, Equatable {
     }
 }
 
-nonisolated public struct ArchitectureGraph: Equatable {
+nonisolated public struct ArchitectureGraph: Equatable, Sendable {
     public var nodes: [ArchitectureNode]
     public var edges: [ArchitectureEdge]
     public var groups: [ArchitectureGroup]
@@ -61,7 +61,7 @@ nonisolated public struct ArchitectureGraph: Equatable {
     }
 }
 
-nonisolated public struct ArchitectureNodeLayout: Identifiable, Equatable {
+nonisolated public struct ArchitectureNodeLayout: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public let frame: CGRect
     public let layer: Int
@@ -71,14 +71,14 @@ nonisolated public struct ArchitectureNodeLayout: Identifiable, Equatable {
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && same(lhs.frame, rhs.frame) && lhs.layer == rhs.layer }
 }
 
-nonisolated public struct ArchitectureGroupLayout: Identifiable, Equatable {
+nonisolated public struct ArchitectureGroupLayout: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public let frame: CGRect
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && same(lhs.frame, rhs.frame) }
 }
 
-nonisolated public struct ArchitectureEdgeLayout: Identifiable, Equatable {
+nonisolated public struct ArchitectureEdgeLayout: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public let source: String
     public let destination: String
@@ -96,7 +96,7 @@ nonisolated public struct ArchitectureEdgeLayout: Identifiable, Equatable {
     }
 }
 
-nonisolated public struct ArchitectureLayout: Equatable {
+nonisolated public struct ArchitectureLayout: Equatable, Codable, Sendable {
     public let nodes: [ArchitectureNodeLayout]
     public let groups: [ArchitectureGroupLayout]
     public let edges: [ArchitectureEdgeLayout]
@@ -115,12 +115,18 @@ nonisolated public struct ArchitectureLayout: Equatable {
     public func group(_ id: String) -> ArchitectureGroupLayout? { groups.first { $0.id == id } }
 }
 
-/// Deterministic layered layout for directed architecture graphs.
+/// Replaceable layout strategy.
+nonisolated public protocol ArchitectureLayoutAlgorithm: Sendable {
+    func layout(_ graph: ArchitectureGraph) -> ArchitectureLayout
+}
+
+/// Deterministic layered (Sugiyama-style) layout for directed architecture graphs.
 ///
-/// Strongly connected components are collapsed while assigning layers, so cycles
-/// never cause an infinite traversal. Disconnected components are laid out from
-/// left to right, and nested groups are expanded around their descendants.
-nonisolated public struct ArchitectureLayoutEngine {
+/// Groups are laid out from the inside out and then treated as single boxes, so group
+/// frames never overlap. Strongly connected components are collapsed while assigning
+/// layers, so cycles cannot cause an endless traversal. Disconnected parts share the
+/// first layer, ordered from left to right.
+nonisolated public struct ArchitectureLayoutEngine: ArchitectureLayoutAlgorithm {
     public var horizontalSpacing: CGFloat
     public var verticalSpacing: CGFloat
     public var canvasPadding: CGFloat
@@ -128,124 +134,216 @@ nonisolated public struct ArchitectureLayoutEngine {
     /// indefinitely in width. `nil` preserves the traditional single-row
     /// layout for callers that need it.
     public var maximumNodesPerRow: Int?
+    /// Also wraps a row once it would become wider than this.
+    public var maximumRowWidth: CGFloat?
+    /// Extra room at the top of every group for its title.
+    public var groupHeaderHeight: CGFloat
 
-    public init(horizontalSpacing: CGFloat = 80, verticalSpacing: CGFloat = 64, canvasPadding: CGFloat = 32, maximumNodesPerRow: Int? = nil) {
+    public init(
+        horizontalSpacing: CGFloat = 80,
+        verticalSpacing: CGFloat = 64,
+        canvasPadding: CGFloat = 32,
+        maximumNodesPerRow: Int? = nil,
+        maximumRowWidth: CGFloat? = nil,
+        groupHeaderHeight: CGFloat = 0
+    ) {
         self.horizontalSpacing = max(0, horizontalSpacing)
         self.verticalSpacing = max(0, verticalSpacing)
         self.canvasPadding = max(0, canvasPadding)
         self.maximumNodesPerRow = maximumNodesPerRow.map { max(1, $0) }
+        self.maximumRowWidth = maximumRowWidth
+        self.groupHeaderHeight = max(0, groupHeaderHeight)
+    }
+
+    private struct Block {
+        var size: CGSize
+        var nodes: [String: CGRect] = [:]
+        var groups: [String: CGRect] = [:]
+        var layers: [String: Int] = [:]
     }
 
     public func layout(_ graph: ArchitectureGraph) -> ArchitectureLayout {
         let nodes = Dictionary(graph.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let edgesByID = Dictionary(graph.edges.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let validEdges = edgesByID.values.filter { nodes[$0.source] != nil && nodes[$0.destination] != nil }
-            .sorted { ($0.source, $0.destination, $0.id) < ($1.source, $1.destination, $1.id) }
-        guard !nodes.isEmpty else { return ArchitectureLayout(nodes: [], groups: [], edges: [], bounds: .zero) }
+        let groups = Dictionary(graph.groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
-        let componentByNode = stronglyConnectedComponents(nodes: Array(nodes.keys).sorted(), edges: validEdges)
-        let componentIDs = Set(componentByNode.values).sorted()
+        // Resolve membership so every node and group has at most one parent and no cycles.
+        var parent: [String: String] = [:]
+        func isAncestor(_ candidate: String, of id: String) -> Bool {
+            var current: String? = id
+            while let value = current {
+                if value == candidate { return true }
+                current = parent[value]
+            }
+            return false
+        }
+        for id in groups.keys.sorted() {
+            for child in groups[id]!.groupIDs.sorted() where groups[child] != nil && parent[child] == nil && !isAncestor(child, of: id) {
+                parent[child] = id
+            }
+            for child in groups[id]!.nodeIDs.sorted() where nodes[child] != nil && parent[child] == nil {
+                parent[child] = id
+            }
+        }
+        let children = Dictionary(grouping: (Array(nodes.keys) + groups.keys.filter { nodes[$0] == nil }).sorted()) {
+            parent[$0] ?? ""
+        }
+        var edgeIDs = Set<String>()
+        let edges = graph.edges
+            .filter { edgeIDs.insert($0.id).inserted }
+            .filter { (nodes[$0.source] != nil || groups[$0.source] != nil) && (nodes[$0.destination] != nil || groups[$0.destination] != nil) }
+            .sorted { ($0.source, $0.destination, $0.id) < ($1.source, $1.destination, $1.id) }
+
+        /// The direct child of `level` that contains `id`.
+        func item(_ id: String, in level: String) -> String? {
+            var current = id
+            while true {
+                let owner = parent[current] ?? ""
+                if owner == level { return current }
+                if owner.isEmpty { return nil }
+                current = owner
+            }
+        }
+
+        func build(_ level: String) -> Block {
+            let ids = children[level] ?? []
+            var blocks: [String: Block] = [:]
+            var items: [ArchitectureNode] = []
+            for id in ids {
+                if let node = nodes[id] {
+                    items.append(node)
+                } else if children[id] != nil {
+                    var inner = build(id)
+                    let padding = groups[id]!.padding
+                    let header = groupHeaderHeight
+                    let shift = CGSize(width: padding, height: padding + header)
+                    inner.nodes = inner.nodes.mapValues { $0.offsetBy(dx: shift.width, dy: shift.height) }
+                    inner.groups = inner.groups.mapValues { $0.offsetBy(dx: shift.width, dy: shift.height) }
+                    inner.size = CGSize(width: inner.size.width + padding * 2, height: inner.size.height + padding * 2 + header)
+                    blocks[id] = inner
+                    items.append(ArchitectureNode(id: id, size: inner.size))
+                }
+            }
+
+            let present = Set(items.map(\.id))
+            let lifted = edges.compactMap { edge -> ArchitectureEdge? in
+                guard let source = item(edge.source, in: level), let destination = item(edge.destination, in: level),
+                      source != destination, present.contains(source), present.contains(destination) else { return nil }
+                return ArchitectureEdge(source: source, destination: destination)
+            }
+            let (frames, layers, size) = arrange(items, edges: lifted)
+
+            var result = Block(size: size)
+            for (id, frame) in frames {
+                if let inner = blocks[id] {
+                    result.groups[id] = frame
+                    for (child, rect) in inner.nodes {
+                        result.nodes[child] = rect.offsetBy(dx: frame.minX, dy: frame.minY)
+                        result.layers[child] = inner.layers[child]
+                    }
+                    for (child, rect) in inner.groups { result.groups[child] = rect.offsetBy(dx: frame.minX, dy: frame.minY) }
+                } else {
+                    result.nodes[id] = frame
+                    result.layers[id] = layers[id]
+                }
+            }
+            return result
+        }
+
+        let root = build("")
+        let nodeLayouts = root.nodes.keys.sorted().map {
+            ArchitectureNodeLayout(id: $0, frame: root.nodes[$0]!.offsetBy(dx: canvasPadding, dy: canvasPadding), layer: root.layers[$0] ?? 0)
+        }
+        let groupLayouts = root.groups.keys.sorted().map {
+            ArchitectureGroupLayout(id: $0, frame: root.groups[$0]!.offsetBy(dx: canvasPadding, dy: canvasPadding))
+        }
+        var frames = Dictionary(uniqueKeysWithValues: groupLayouts.map { ($0.id, $0.frame) })
+        for node in nodeLayouts { frames[node.id] = node.frame }
+        let edgeLayouts = edges.enumerated().compactMap { index, edge -> ArchitectureEdgeLayout? in
+            guard let source = frames[edge.source], let destination = frames[edge.destination] else { return nil }
+            return route(edge, from: source, to: destination, ordinal: index)
+        }.sorted { $0.id < $1.id }
+
+        var bounds = CGRect.null
+        for frame in frames.values { bounds = bounds.union(frame) }
+        for edge in edgeLayouts {
+            for point in edge.points { bounds = bounds.union(CGRect(origin: point, size: .zero)) }
+        }
+        bounds = bounds.isNull ? .zero : bounds.insetBy(dx: -canvasPadding, dy: -canvasPadding)
+        return ArchitectureLayout(nodes: nodeLayouts, groups: groupLayouts, edges: edgeLayouts, bounds: bounds)
+    }
+
+    /// Layered arrangement of one nesting level, with its origin at zero.
+    private func arrange(_ items: [ArchitectureNode], edges: [ArchitectureEdge]) -> ([String: CGRect], [String: Int], CGSize) {
+        guard !items.isEmpty else { return ([:], [:], .zero) }
+        let nodes = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let componentByNode = stronglyConnectedComponents(nodes: nodes.keys.sorted(), edges: edges)
+        let componentIDs = Array(Set(componentByNode.values)).sorted()
         var componentEdges = Set<Pair>()
-        for edge in validEdges {
-            let a = componentByNode[edge.source]!
-            let b = componentByNode[edge.destination]!
+        for edge in edges {
+            let a = componentByNode[edge.source]!, b = componentByNode[edge.destination]!
             if a != b { componentEdges.insert(Pair(a, b)) }
         }
-        let componentLayers = assignLayers(componentIDs: componentIDs, edges: componentEdges, nodes: nodes, componentByNode: componentByNode)
-
+        let componentLayers = assignLayers(componentIDs: componentIDs, edges: componentEdges)
         let nodeLayers = Dictionary(uniqueKeysWithValues: nodes.keys.map {
-            ($0, componentLayers[componentByNode[$0]!] ?? 0)
+            ($0, nodes[$0]!.layerHint ?? componentLayers[componentByNode[$0]!] ?? 0)
         })
-        var layerGroups = Dictionary(grouping: nodes.keys) { nodeLayers[$0] ?? 0 }
-        for layer in layerGroups.keys {
-            layerGroups[layer] = layerGroups[layer]!.sorted()
-        }
 
-        // Refine only the order within each layer. Moving nodes independently can
-        // pull several frames onto the same coordinates, so coordinates are
-        // assigned only after the ordering pass has finished.
+        var layerGroups = Dictionary(grouping: nodes.keys.sorted()) { nodeLayers[$0] ?? 0 }
         let sortedLayers = layerGroups.keys.sorted()
+        let incoming = Dictionary(grouping: edges, by: \.destination)
+        let outgoing = Dictionary(grouping: edges, by: \.source)
+
+        // Refine only the order within each layer (barycentre heuristic) to reduce
+        // crossings; coordinates are assigned afterwards so frames cannot collide.
         for _ in 0..<3 {
             for layer in sortedLayers.dropFirst() {
-                let ranks = nodeRanks(in: layerGroups)
-                let originalRanks = Dictionary(uniqueKeysWithValues: layerGroups[layer]!.enumerated().map { ($0.element, $0.offset) })
-                layerGroups[layer] = order(
-                    layerGroups[layer]!,
-                    originalRanks: originalRanks,
-                    neighborRanks: ranks,
-                    neighbors: { id in
-                        validEdges.compactMap { edge in
-                            edge.destination == id && (nodeLayers[edge.source] ?? layer) < layer ? edge.source : nil
-                        }
-                    }
-                )
+                layerGroups[layer] = order(layerGroups[layer]!, ranks: nodeRanks(in: layerGroups)) { id in
+                    (incoming[id] ?? []).map(\.source).filter { nodeLayers[$0]! < layer }
+                }
             }
-
             for layer in sortedLayers.dropLast().reversed() {
-                let ranks = nodeRanks(in: layerGroups)
-                let originalRanks = Dictionary(uniqueKeysWithValues: layerGroups[layer]!.enumerated().map { ($0.element, $0.offset) })
-                layerGroups[layer] = order(
-                    layerGroups[layer]!,
-                    originalRanks: originalRanks,
-                    neighborRanks: ranks,
-                    neighbors: { id in
-                        validEdges.compactMap { edge in
-                            edge.source == id && (nodeLayers[edge.destination] ?? layer) > layer ? edge.destination : nil
-                        }
-                    }
-                )
+                layerGroups[layer] = order(layerGroups[layer]!, ranks: nodeRanks(in: layerGroups)) { id in
+                    (outgoing[id] ?? []).map(\.destination).filter { nodeLayers[$0]! > layer }
+                }
             }
         }
 
-        var rows: [(layer: Int, nodeIDs: [String])] = []
+        var rows: [[String]] = []
         for layer in sortedLayers {
-            let ids = layerGroups[layer]!
-            guard let maximumNodesPerRow else {
-                rows.append((layer: layer, nodeIDs: ids))
-                continue
+            var row: [String] = []
+            var width: CGFloat = 0
+            for id in layerGroups[layer]! {
+                let added = nodes[id]!.size.width + (row.isEmpty ? 0 : horizontalSpacing)
+                let isFull = maximumNodesPerRow.map { row.count >= $0 } ?? false
+                    || maximumRowWidth.map { width + added > $0 } ?? false
+                if isFull, !row.isEmpty {
+                    rows.append(row)
+                    row = []
+                    width = 0
+                }
+                width += nodes[id]!.size.width + (row.isEmpty ? 0 : horizontalSpacing)
+                row.append(id)
             }
+            if !row.isEmpty { rows.append(row) }
+        }
 
-            var start = 0
-            while start < ids.count {
-                let end = min(start + maximumNodesPerRow, ids.count)
-                rows.append((layer: layer, nodeIDs: Array(ids[start..<end])))
-                start = end
+        let widths = rows.map { row in
+            row.reduce(CGFloat.zero) { $0 + nodes[$1]!.size.width } + CGFloat(row.count - 1) * horizontalSpacing
+        }
+        let contentWidth = widths.max() ?? 0
+        var frames: [String: CGRect] = [:]
+        var cursorY: CGFloat = 0
+        for (row, rowWidth) in zip(rows, widths) {
+            let height = row.map { nodes[$0]!.size.height }.max() ?? 0
+            var cursorX = (contentWidth - rowWidth) / 2
+            for id in row {
+                let size = nodes[id]!.size
+                frames[id] = CGRect(x: cursorX, y: cursorY + (height - size.height) / 2, width: size.width, height: size.height)
+                cursorX += size.width + horizontalSpacing
             }
+            cursorY += height + verticalSpacing
         }
-
-        let rowWidths = rows.map { row in
-            let nodesWidth = row.nodeIDs.reduce(CGFloat.zero) { $0 + nodes[$1]!.size.width }
-            return nodesWidth + CGFloat(max(0, row.nodeIDs.count - 1)) * horizontalSpacing
-        }
-        let contentWidth = rowWidths.max() ?? 0
-        var positions: [String: CGPoint] = [:]
-        var cursorY = canvasPadding
-        for (row, rowWidth) in zip(rows, rowWidths) {
-            let layerNodeIDs = row.nodeIDs
-            let maxHeight = layerNodeIDs.map { nodes[$0]!.size.height }.max() ?? 0
-            var cursorX = canvasPadding + (contentWidth - rowWidth) / 2
-            for id in layerNodeIDs {
-                let node = nodes[id]!
-                positions[id] = CGPoint(x: cursorX + node.size.width / 2, y: cursorY + maxHeight / 2)
-                cursorX += node.size.width + horizontalSpacing
-            }
-            cursorY += maxHeight + verticalSpacing
-        }
-
-        let nodeLayouts = nodes.keys.sorted().compactMap { id -> ArchitectureNodeLayout? in
-            guard let center = positions[id] else { return nil }
-            let node = nodes[id]!
-            return ArchitectureNodeLayout(id: id, frame: CGRect(x: center.x - node.size.width / 2, y: center.y - node.size.height / 2, width: node.size.width, height: node.size.height), layer: componentLayers[componentByNode[id]!] ?? 0)
-        }
-
-        let groupLayouts = makeGroupLayouts(graph.groups, nodeLayouts: nodeLayouts)
-        let edgeLayouts = validEdges.map { edge in
-            route(edge, nodeLayouts: nodeLayouts, ordinal: validEdges.firstIndex(of: edge) ?? 0)
-        }
-        let rects = nodeLayouts.map(\.frame) + groupLayouts.map(\.frame) + edgeLayouts.flatMap { $0.points }.map { CGRect(origin: $0, size: .zero) }
-        let union = rects.reduce(CGRect.null) { $0.union($1) }
-        let bounds = union.isNull ? .zero : union.insetBy(dx: -canvasPadding, dy: -canvasPadding)
-        return ArchitectureLayout(nodes: nodeLayouts, groups: groupLayouts, edges: edgeLayouts, bounds: bounds)
+        return (frames, nodeLayers, CGSize(width: contentWidth, height: max(0, cursorY - verticalSpacing)))
     }
 
     private struct Pair: Hashable { let a: Int; let b: Int; init(_ a: Int, _ b: Int) { self.a = a; self.b = b } }
@@ -256,28 +354,13 @@ nonisolated public struct ArchitectureLayoutEngine {
         })
     }
 
-    private func order(
-        _ ids: [String],
-        originalRanks: [String: Int],
-        neighborRanks: [String: Int],
-        neighbors: (String) -> [String]
-    ) -> [String] {
-        let barycenters = Dictionary(uniqueKeysWithValues: ids.map { id -> (String, Double?) in
-            let ranks = neighbors(id).compactMap { neighborRanks[$0] }.map(Double.init)
-            guard !ranks.isEmpty else { return (id, nil) }
-            return (id, ranks.reduce(0, +) / Double(ranks.count))
-        })
-
-        return ids.sorted { lhs, rhs in
-            switch (barycenters[lhs] ?? nil, barycenters[rhs] ?? nil) {
-            case let (left?, right?) where left != right:
-                return left < right
-            default:
-                let left = originalRanks[lhs] ?? 0
-                let right = originalRanks[rhs] ?? 0
-                return left == right ? lhs < rhs : left < right
-            }
+    private func order(_ ids: [String], ranks: [String: Int], neighbors: (String) -> [String]) -> [String] {
+        let keyed = ids.enumerated().map { offset, id -> (id: String, key: Double, offset: Int) in
+            let values = neighbors(id).compactMap { ranks[$0] }.map(Double.init)
+            let key = values.isEmpty ? Double(offset) : values.reduce(0, +) / Double(values.count)
+            return (id, key, offset)
         }
+        return keyed.sorted { ($0.key, $0.offset) < ($1.key, $1.offset) }.map(\.id)
     }
 
     private func stronglyConnectedComponents(nodes: [String], edges: [ArchitectureEdge]) -> [String: Int] {
@@ -298,42 +381,40 @@ nonisolated public struct ArchitectureLayoutEngine {
         return result
     }
 
-    private func assignLayers(componentIDs: [Int], edges: Set<Pair>, nodes: [String: ArchitectureNode], componentByNode: [String: Int]) -> [Int: Int] {
+    private func assignLayers(componentIDs: [Int], edges: Set<Pair>) -> [Int: Int] {
         var incoming = Dictionary(uniqueKeysWithValues: componentIDs.map { ($0, 0) })
         var outgoing = [Int: [Int]]()
         for edge in edges { outgoing[edge.a, default: []].append(edge.b); incoming[edge.b, default: 0] += 1 }
-        var queue = componentIDs.filter { incoming[$0] == 0 }.sorted(), layers = Dictionary(uniqueKeysWithValues: componentIDs.map { ($0, 0) })
-        while let current = queue.first { queue.removeFirst(); for next in (outgoing[current] ?? []).sorted() { layers[next] = max(layers[next] ?? 0, (layers[current] ?? 0) + 1); incoming[next]! -= 1; if incoming[next] == 0 { queue.append(next); queue.sort() } } }
-        for id in componentIDs where !layers.keys.contains(id) { layers[id] = 0 }
+        var queue = componentIDs.filter { incoming[$0] == 0 }.sorted()
+        var layers = Dictionary(uniqueKeysWithValues: componentIDs.map { ($0, 0) })
+        while let current = queue.first {
+            queue.removeFirst()
+            for next in (outgoing[current] ?? []).sorted() {
+                layers[next] = max(layers[next] ?? 0, (layers[current] ?? 0) + 1)
+                incoming[next]! -= 1
+                if incoming[next] == 0 { queue.append(next); queue.sort() }
+            }
+        }
         return layers
     }
 
-    private func makeGroupLayouts(_ groups: [ArchitectureGroup], nodeLayouts: [ArchitectureNodeLayout]) -> [ArchitectureGroupLayout] {
-        let frames = Dictionary(uniqueKeysWithValues: nodeLayouts.map { ($0.id, $0.frame) })
-        let definitions = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var resolved = [String: CGRect](), resolving = Set<String>()
-        func resolve(_ id: String) -> CGRect? {
-            if let frame = resolved[id] { return frame }
-            guard let group = definitions[id], !resolving.contains(id) else { return nil }
-            resolving.insert(id)
-            let members = group.nodeIDs.compactMap { frames[$0] } + group.groupIDs.compactMap(resolve)
-            resolving.remove(id)
-            guard let first = members.first else { return nil }
-            let frame = members.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -group.padding, dy: -group.padding)
-            resolved[id] = frame
-            return frame
+    /// Orthogonal route that leaves through the side facing the destination.
+    private func route(_ edge: ArchitectureEdge, from source: CGRect, to destination: CGRect, ordinal: Int) -> ArchitectureEdgeLayout {
+        let offset = CGFloat((ordinal % 5) - 2) * 7
+        let points: [CGPoint]
+        if destination.minY >= source.maxY {
+            let start = CGPoint(x: source.midX, y: source.maxY), end = CGPoint(x: destination.midX, y: destination.minY)
+            let middle = end.y - min(verticalSpacing, end.y - start.y) / 2 + offset
+            points = [start, CGPoint(x: start.x, y: middle), CGPoint(x: end.x, y: middle), end]
+        } else if destination.maxY <= source.minY {
+            let start = CGPoint(x: source.midX + 24, y: source.minY), end = CGPoint(x: destination.midX + 24, y: destination.maxY)
+            let middle = end.y + min(verticalSpacing, start.y - end.y) / 2 + offset
+            points = [start, CGPoint(x: start.x, y: middle), CGPoint(x: end.x, y: middle), end]
+        } else {
+            let start = CGPoint(x: source.midX, y: source.maxY), end = CGPoint(x: destination.midX, y: destination.maxY)
+            let below = max(start.y, end.y) + min(28, verticalSpacing / 2) + offset
+            points = [start, CGPoint(x: start.x, y: below), CGPoint(x: end.x, y: below), end]
         }
-        return definitions.keys.sorted().compactMap { id in
-            guard let frame = resolve(id) else { return nil }
-            return ArchitectureGroupLayout(id: id, frame: frame)
-        }
-    }
-
-    private func route(_ edge: ArchitectureEdge, nodeLayouts: [ArchitectureNodeLayout], ordinal: Int) -> ArchitectureEdgeLayout {
-        let byID = Dictionary(uniqueKeysWithValues: nodeLayouts.map { ($0.id, $0) }), source = byID[edge.source]!.frame, destination = byID[edge.destination]!.frame
-        let start = CGPoint(x: source.midX, y: source.maxY), end = CGPoint(x: destination.midX, y: destination.minY)
-        let offset = CGFloat((ordinal % 5) - 2) * 10
-        let middleY = (start.y + end.y) / 2 + offset
-        return ArchitectureEdgeLayout(id: edge.id, source: edge.source, destination: edge.destination, points: [start, CGPoint(x: start.x, y: middleY), CGPoint(x: end.x, y: middleY), end])
+        return ArchitectureEdgeLayout(id: edge.id, source: edge.source, destination: edge.destination, points: points)
     }
 }

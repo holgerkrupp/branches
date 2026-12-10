@@ -1,5 +1,6 @@
 import XCTest
 @testable import GitMenuArchitecture
+@testable import ArchitectureServices
 
 final class ArchitectureLayoutEngineTests: XCTestCase {
     private let engine = ArchitectureLayoutEngine(horizontalSpacing: 40, verticalSpacing: 30, canvasPadding: 12)
@@ -114,4 +115,60 @@ final class ArchitectureLayoutEngineTests: XCTestCase {
 private extension CGRect {
     var topCenter: CGPoint { CGPoint(x: midX, y: minY) }
     var bottomCenter: CGPoint { CGPoint(x: midX, y: maxY) }
+}
+
+final class ArchitectureDiagramLayoutTests: XCTestCase {
+    private func architecture(modules: Int, perModule: Int) -> RepositoryArchitecture {
+        var components: [ArchitectureComponent] = []
+        var relationships: [ArchitectureRelationship] = []
+        for module in 0..<modules {
+            components.append(ArchitectureComponent(id: "m\(module)", name: "M\(module)", kind: .group))
+            for index in 0..<perModule {
+                let id = "m\(module)c\(index)"
+                components.append(ArchitectureComponent(id: id, name: id, kind: .service, parentID: "m\(module)"))
+                // Fan-in, fan-out, a cycle and cross-module edges.
+                for target in ["m\(module)c\((index + 1) % perModule)", "m\((module + 1) % modules)c0"] where target != id {
+                    relationships.append(ArchitectureRelationship(id: "\(id)->\(target)", sourceID: id, targetID: target, kind: .references))
+                }
+            }
+        }
+        components.append(ArchitectureComponent(id: "lonely", name: "Lonely", kind: .module))
+        relationships.append(ArchitectureRelationship(id: "modules", sourceID: "m0", targetID: "m1", kind: .dependsOn))
+        return RepositoryArchitecture(repositoryID: "r", revision: "1", components: components, relationships: relationships)
+    }
+
+    func testGroupedDiagramIsDeterministicBoundedAndFreeOfOverlaps() {
+        let architecture = architecture(modules: 5, perModule: 9)
+        let layout = ArchitectureDiagram.layout(for: architecture)
+
+        XCTAssertEqual(layout, ArchitectureDiagram.layout(for: architecture))
+        XCTAssertEqual(layout.nodes.count, 46)
+        XCTAssertEqual(layout.groups.count, 5)
+        XCTAssertEqual(layout.edges.count, architecture.relationships.count)
+        for (index, node) in layout.nodes.enumerated() {
+            XCTAssertTrue(layout.bounds.contains(node.frame))
+            for other in layout.nodes.dropFirst(index + 1) {
+                XCTAssertFalse(node.frame.intersects(other.frame), "\(node.id) overlaps \(other.id)")
+            }
+        }
+        for (index, group) in layout.groups.enumerated() {
+            for other in layout.groups.dropFirst(index + 1) {
+                XCTAssertFalse(group.frame.intersects(other.frame), "\(group.id) overlaps \(other.id)")
+            }
+            for node in layout.nodes {
+                if node.id.hasPrefix(group.id) {
+                    XCTAssertTrue(group.frame.contains(node.frame))
+                } else {
+                    XCTAssertFalse(group.frame.intersects(node.frame), "\(node.id) intrudes into \(group.id)")
+                }
+            }
+        }
+        XCTAssertTrue(layout.edges.allSatisfy { $0.points.allSatisfy(layout.bounds.contains) })
+    }
+
+    func testLayoutSurvivesCodableRoundTrip() throws {
+        let layout = ArchitectureDiagram.layout(for: architecture(modules: 2, perModule: 3))
+        let decoded = try JSONDecoder().decode(ArchitectureLayout.self, from: JSONEncoder().encode(layout))
+        XCTAssertEqual(decoded, layout)
+    }
 }
