@@ -25,33 +25,134 @@ final class ReleaseStore {
         var metadata: [String: GitHubRepository] = [:]
         /// Optional so files written before groups existed still load.
         var groups: [RepositoryGroup]?
+        /// Set once the data of earlier versions has been copied into the library.
+        var copiedToLibrary: Bool?
+        var listedRepositories: Bool?
+        /// Cache of the account's apps, so the list opens instantly.
+        var apps: [AppStoreApp]?
+        var appIcons: [String: URL]?
     }
 
     private var state: State
     private(set) var unshipped: [String: [AppStorePlatform: UnshippedState]] = [:]
     private(set) var errors: [String: String] = [:]
     private(set) var isSyncing = false
-    private(set) var apps: [AppStoreApp] = []
+    /// Fetched issue lists, keyed by repository and state, so switching tabs is instant.
+    private(set) var issueLists: [String: [GitHubIssue]] = [:]
+    /// Status of apps without a repository, fetched when one is opened.
+    private(set) var unlinkedStatuses: [String: AppStoreStatus] = [:]
     private(set) var appStoreKey: (issuerID: String, keyID: String)?
     private(set) var githubError: String?
+    /// Repositories added on any of the user's Macs.
+    private(set) var libraryEntries: [LibraryEntry] = []
 
     @ObservationIgnored private let secrets: any SecretStore
     @ObservationIgnored private let transport: any HTTPTransport
     @ObservationIgnored private let fileURL: URL
     @ObservationIgnored private var unshippedTask: Task<Void, Never>?
+    @ObservationIgnored private let library: LibraryDatabase?
 
     init(
         secrets: any SecretStore = KeychainStore(),
         transport: any HTTPTransport = URLSessionTransport(),
-        fileURL: URL = URL.applicationSupportDirectory.appendingPathComponent("gitMenu/workspace.json")
+        fileURL: URL = URL.applicationSupportDirectory.appendingPathComponent("gitMenu/workspace.json"),
+        library: LibraryDatabase? = nil
     ) {
+        self.library = library
         self.secrets = secrets
         self.transport = transport
         self.fileURL = fileURL
-        state = (try? Data(contentsOf: fileURL)).flatMap { try? JSONDecoder().decode(State.self, from: $0) } ?? State()
+        let saved = try? Data(contentsOf: fileURL)
+        let decoded = saved.flatMap { try? JSONDecoder().decode(State.self, from: $0) }
+        // Never overwrite a file this version cannot read.
+        if let saved, decoded == nil {
+            try? saved.write(to: fileURL.appendingPathExtension("unreadable"))
+        }
+        state = decoded ?? State()
+        copyToLibrary()
+        reloadFromLibrary()
+        library?.observeImports { [weak self] in self?.reloadFromLibrary() }
         if let credentials = Self.credentials(in: secrets) {
             appStoreKey = (credentials.issuerID, credentials.keyID)
         }
+    }
+
+    // MARK: - Library
+
+    private func copyToLibrary() {
+        guard let library, state.copiedToLibrary != true else { return }
+        // What another Mac already synced wins over this Mac's old data.
+        let existing = library.snapshot()
+        for (key, mapping) in state.mappings where existing.mappings[key] == nil {
+            library.setMapping(mapping, for: key)
+            if let status = state.statuses[key] { library.setStatus(status, for: key) }
+        }
+        for key in state.hidden { library.setHidden(true, for: key) }
+        library.setGroups(existing.groups + groups.filter { group in !existing.groups.contains { $0.id == group.id } })
+        if state.hidesForks || state.hidesArchived {
+            library.setFilters(hidesForks: state.hidesForks, hidesArchived: state.hidesArchived)
+        }
+        state.copiedToLibrary = true
+        save()
+    }
+
+    private func reloadFromLibrary() {
+        guard let snapshot = library?.snapshot(), !snapshot.isEmpty else { return }
+        libraryEntries = snapshot.entries
+        state.mappings = snapshot.mappings
+        state.statuses = snapshot.statuses
+        state.hidden = snapshot.hidden
+        state.groups = snapshot.groups
+        state.hidesForks = snapshot.hidesForks
+        state.hidesArchived = snapshot.hidesArchived
+        save()
+    }
+
+    /// Moves settings saved under folder paths to portable keys, and lists the
+    /// repositories of earlier versions in the library once.
+    func adopt(_ repositories: [Repository]) {
+        for repository in repositories where repository.stableKey != repository.pathKey {
+            let old = repository.pathKey, new = repository.stableKey
+            guard state.mappings[old] != nil || state.hidden.contains(old) || groups.contains(where: { $0.members.contains(old) })
+                    || libraryEntries.contains(where: { $0.key == old }) else { continue }
+            if state.mappings[new] == nil {
+                state.mappings[new] = state.mappings[old]
+                state.statuses[new] = state.statuses[old]
+            }
+            state.mappings[old] = nil
+            state.statuses[old] = nil
+            if state.hidden.remove(old) != nil { state.hidden.insert(new) }
+            var moved = groups
+            for index in moved.indices where moved[index].members.remove(old) != nil {
+                moved[index].members.insert(new)
+            }
+            state.groups = moved
+            library?.rekey(old, to: new)
+            libraryEntries = library?.snapshot().entries ?? []
+            save()
+        }
+        if state.listedRepositories != true, library != nil, !repositories.isEmpty {
+            repositories.forEach(addToLibrary)
+            state.listedRepositories = true
+            save()
+        }
+    }
+
+    func addToLibrary(_ repository: Repository) {
+        let address: String?
+        if case let .remote(remoteURL) = repository.source {
+            address = remoteURL
+        } else {
+            address = repository.originWebURL?.absoluteString
+        }
+        library?.setEntry(LibraryEntry(key: repository.stableKey, name: repository.name, address: address, isRemote: repository.source.isRemote))
+        libraryEntries = library?.snapshot().entries ?? []
+    }
+
+    /// Links, groups and history are kept, so adding the repository again restores them.
+    func removeFromLibrary(_ key: String) {
+        library?.removeEntry(key)
+        libraryEntries = library?.snapshot().entries ?? []
     }
 
     private func save() {
@@ -64,12 +165,20 @@ final class ReleaseStore {
 
     var hidesForks: Bool {
         get { state.hidesForks }
-        set { state.hidesForks = newValue; save() }
+        set {
+            state.hidesForks = newValue
+            library?.setFilters(hidesForks: newValue, hidesArchived: state.hidesArchived)
+            save()
+        }
     }
 
     var hidesArchived: Bool {
         get { state.hidesArchived }
-        set { state.hidesArchived = newValue; save() }
+        set {
+            state.hidesArchived = newValue
+            library?.setFilters(hidesForks: state.hidesForks, hidesArchived: newValue)
+            save()
+        }
     }
 
     func metadata(for repository: Repository) -> GitHubRepository? {
@@ -87,6 +196,7 @@ final class ReleaseStore {
 
     func setHidden(_ hidden: Bool, for repository: Repository) {
         if hidden { state.hidden.insert(repository.stableKey) } else { state.hidden.remove(repository.stableKey) }
+        library?.setHidden(hidden, for: repository.stableKey)
         save()
     }
 
@@ -94,7 +204,12 @@ final class ReleaseStore {
 
     var groups: [RepositoryGroup] {
         get { state.groups ?? [] }
-        set { state.groups = newValue; save() }
+        set {
+            let removed = Set(groups.map(\.id)).subtracting(newValue.map(\.id))
+            state.groups = newValue
+            library?.setGroups(newValue, removed: removed)
+            save()
+        }
     }
 
     // MARK: - GitHub
@@ -107,6 +222,18 @@ final class ReleaseStore {
 
     private var githubClient: GitHubClient? {
         secrets.read(Secret.github).map { GitHubClient(token: $0, transport: transport) }
+    }
+
+    private var readingClient: GitHubClient {
+        GitHubClient(token: secrets.read(Secret.github), transport: transport)
+    }
+
+    func loadIssues(_ fullName: String, state: String) async throws {
+        issueLists["\(fullName)|\(state)"] = try await readingClient.issues(fullName, state: state)
+    }
+
+    func comments(_ fullName: String, issue: Int) async throws -> [GitHubComment] {
+        try await readingClient.comments(fullName, issue: issue)
     }
 
     /// Validates the token before it is stored in the Keychain.
@@ -128,6 +255,7 @@ final class ReleaseStore {
         do {
             try secrets.write(nil, to: Secret.github)
             state.githubLogin = nil
+            issueLists = [:]
             state.accountRepositories = []
             state.metadata = [:]
             githubError = nil
@@ -160,6 +288,8 @@ final class ReleaseStore {
     // MARK: - App Store Connect
 
     var hasAppStoreCredentials: Bool { appStoreKey != nil }
+    var apps: [AppStoreApp] { state.apps ?? [] }
+    var appIcons: [String: URL] { state.appIcons ?? [:] }
 
     private static func credentials(in secrets: any SecretStore) -> AppStoreCredentials? {
         secrets.read(Secret.appStore).flatMap { try? JSONDecoder().decode(AppStoreCredentials.self, from: Data($0.utf8)) }
@@ -176,20 +306,44 @@ final class ReleaseStore {
         let data = try JSONEncoder().encode(credentials)
         try secrets.write(String(decoding: data, as: UTF8.self), to: Secret.appStore)
         appStoreKey = (credentials.issuerID, credentials.keyID)
-        apps = []
+        clearApps()
         errors = [:]
     }
 
     func removeAppStoreCredentials() throws {
         try secrets.write(nil, to: Secret.appStore)
         appStoreKey = nil
-        apps = []
+        clearApps()
         errors = [:]
+    }
+
+    private func clearApps() {
+        state.apps = nil
+        state.appIcons = nil
+        unlinkedStatuses = [:]
+        save()
     }
 
     func loadApps() async throws {
         guard let client = appStoreClient else { return }
-        apps = try await client.apps()
+        let apps = try await client.apps()
+        state.apps = apps
+        // Icons are a nicety; the list works without them.
+        if let icons = try? await client.appIcons() { state.appIcons = icons }
+        save()
+    }
+
+    /// The cached status of a linked repository, else what was fetched for the app itself.
+    func appStatus(_ appID: String, repository: Repository?) -> AppStoreStatus? {
+        repository.flatMap { status(for: $0) } ?? unlinkedStatuses[appID]
+    }
+
+    func loadStatus(ofApp app: AppStoreApp) async {
+        guard let client = appStoreClient else { return }
+        let result = await ReleaseSynchronizer(client: client)
+            .synchronize([app.id: AppStoreMapping(appID: app.id, appName: app.name)], previous: unlinkedStatuses)
+        unlinkedStatuses.merge(result.statuses) { _, new in new }
+        errors[app.id] = result.errors[app.id]
     }
 
     func mapping(for repository: Repository) -> AppStoreMapping? {
@@ -219,6 +373,7 @@ final class ReleaseStore {
     func setMapping(_ mapping: AppStoreMapping?, for repository: Repository) async {
         let key = repository.stableKey
         state.mappings[key] = mapping
+        library?.setMapping(mapping, for: key)
         if mapping == nil {
             state.statuses[key] = nil
             errors[key] = nil
@@ -241,6 +396,7 @@ final class ReleaseStore {
 
         for (key, status) in result.statuses where state.mappings[key]?.appID == status.appID {
             state.statuses[key] = status
+            library?.setStatus(status, for: key)
             errors[key] = nil
         }
         errors.merge(result.errors) { _, new in new }

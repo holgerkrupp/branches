@@ -44,13 +44,17 @@ struct AppStorePanelView: View {
 
         ForEach(status?.platforms ?? []) { platform in
             Section(platform.platform.title) {
-                details(platform)
+                AppStorePlatformDetails(status: platform)
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func details(_ status: AppStorePlatformStatus) -> some View {
+/// Version, state, build and history of one platform.
+struct AppStorePlatformDetails: View {
+    let status: AppStorePlatformStatus
+
+    var body: some View {
         if let current = status.current {
             LabeledContent("Version", value: current.versionString)
             LabeledContent("State") {

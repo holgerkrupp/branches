@@ -21,7 +21,7 @@ struct GitHubAccountSettingsView: View {
                         Button("Sign Out") { releases.signOutGitHub() }
                     }
                 } else {
-                    Text("A personal access token with read access lists your repositories and their fork and archive state.")
+                    Text("A personal access token with read access lists your repositories, their fork and archive state, and the issues of private ones.")
                         .foregroundStyle(.secondary)
                     HStack {
                         SecureField("Personal access token", text: $token)

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Overview, History and Architecture of the selected repository.
+/// Overview, History, Architecture and Issues of the selected repository.
 struct RepositoryDetailView: View {
     @Bindable var store: GitMenuStore
     @Bindable var subscriptionManager: SubscriptionManager
@@ -9,8 +9,8 @@ struct RepositoryDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Picker("View", selection: $store.detailMode) {
-                    ForEach(RepositoryDetailMode.allCases) { mode in
+                Picker("View", selection: Binding(get: { mode }, set: { store.detailMode = $0 })) {
+                    ForEach(RepositoryDetailMode.allCases.filter { $0 != .issues || gitHubName != nil }) { mode in
                         Text(mode.rawValue).tag(mode)
                     }
                 }
@@ -20,8 +20,8 @@ struct RepositoryDetailView: View {
 
                 Spacer()
 
-                switch store.detailMode {
-                case .overview:
+                switch mode {
+                case .overview, .issues:
                     EmptyView()
                 case .history:
                     historyControls
@@ -33,7 +33,12 @@ struct RepositoryDetailView: View {
             .padding(.vertical, 8)
             Divider()
 
-            switch store.detailMode {
+            switch mode {
+            case .issues:
+                if let gitHubName {
+                    IssuesView(store: store, fullName: gitHubName)
+                        .id(gitHubName)
+                }
             case .overview:
                 OverviewView(store: store, repository: repository)
                     .id(repository.id)
@@ -49,6 +54,15 @@ struct RepositoryDetailView: View {
                 architecture
             }
         }
+    }
+
+    private var gitHubName: String? {
+        GitHubClient.fullName(of: repository.originWebURL)
+    }
+
+    /// Repositories elsewhere have no Issues tab.
+    private var mode: RepositoryDetailMode {
+        store.detailMode == .issues && gitHubName == nil ? .overview : store.detailMode
     }
 
     private var revision: ArchitectureRevision {

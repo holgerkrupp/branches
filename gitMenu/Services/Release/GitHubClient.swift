@@ -27,6 +27,9 @@ nonisolated public enum GitHubError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
+        case .server(404): return "Not found. For a private repository, sign in with a token that may read its issues."
+        case .server(403), .server(429): return "GitHub refused the request: the rate limit is reached, or the token may not read this."
+        case .server(410): return "Issues are turned off for this repository."
         case .unauthorized: return "GitHub rejected the access token."
         case let .server(status): return "GitHub error \(status)."
         }
@@ -34,10 +37,11 @@ nonisolated public enum GitHubError: LocalizedError, Equatable {
 }
 
 nonisolated public struct GitHubClient: Sendable {
-    private let token: String
+    /// Without a token only public data is readable, with a low rate limit.
+    private let token: String?
     private let transport: any HTTPTransport
 
-    public init(token: String, transport: any HTTPTransport = URLSessionTransport()) {
+    public init(token: String?, transport: any HTTPTransport = URLSessionTransport()) {
         self.token = token
         self.transport = transport
     }
@@ -69,10 +73,10 @@ nonisolated public struct GitHubClient: Sendable {
         return parts.count == 2 ? parts.joined(separator: "/") : nil
     }
 
-    private func get<T: Decodable>(_ path: String, as type: T.Type) async throws -> T {
+    func get<T: Decodable>(_ path: String, as type: T.Type) async throws -> T {
         guard let url = URL(string: "https://api.github.com" + path) else { throw GitHubError.server(0) }
         var request = URLRequest(url: url)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, status) = try await transport.send(request)
         if status == 401 { throw GitHubError.unauthorized }

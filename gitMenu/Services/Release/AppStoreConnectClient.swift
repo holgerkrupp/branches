@@ -92,6 +92,22 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         return apps
     }
 
+    /// Icons of the apps with recent builds, found with a single request.
+    public func appIcons() async throws -> [String: URL] {
+        let page = try await page(url("/v1/builds", ["include": "app", "sort": "-uploadedDate", "limit": "200"]))
+        var result: [String: URL] = [:]
+        for resource in page.data {
+            guard let appID = resource.relationships?.app?.data?.id, result[appID] == nil,
+                  let template = resource.attributes?.iconAssetToken?.templateUrl else { continue }
+            let address = template
+                .replacingOccurrences(of: "{w}", with: "128")
+                .replacingOccurrences(of: "{h}", with: "128")
+                .replacingOccurrences(of: "{f}", with: "png")
+            if address.hasPrefix("https://") { result[appID] = URL(string: address) }
+        }
+        return result
+    }
+
     /// Versions of every platform the app has, newest first.
     public func versions(appID: String) async throws -> [AppStorePlatform: [AppStoreVersion]] {
         var next: URL? = url("/v1/apps/\(appID)/appStoreVersions", ["include": "build", "limit": "200"])
@@ -165,7 +181,9 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         struct Relationships: Decodable {
             let build: Relationship?
             let preReleaseVersion: Relationship?
+            let app: Relationship?
         }
+        struct Icon: Decodable { let templateUrl: String? }
         struct Attributes: Decodable {
             let name: String?
             let bundleId: String?
@@ -176,6 +194,7 @@ nonisolated public struct AppStoreConnectClient: Sendable {
             let uploadedDate: String?
             let version: String?
             let platform: String?
+            let iconAssetToken: Icon?
         }
         struct Resource: Decodable {
             let type: String

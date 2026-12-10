@@ -3,7 +3,7 @@ import SwiftUI
 enum SidebarFilter: String, CaseIterable, Identifiable {
     case all = "All"
     case unshipped = "Unshipped"
-    case linked = "App Store"
+    case linked = "Linked"
 
     var id: String { rawValue }
 }
@@ -11,6 +11,13 @@ enum SidebarFilter: String, CaseIterable, Identifiable {
 enum RepositorySort: String, CaseIterable, Identifiable {
     case name = "Name"
     case releaseDate = "Release Date"
+
+    var id: String { rawValue }
+}
+
+enum SidebarTab: String, CaseIterable, Identifiable {
+    case repositories = "Repositories"
+    case apps = "Apps"
 
     var id: String { rawValue }
 }
@@ -23,6 +30,10 @@ struct MainWindowView: View {
     @State private var search = ""
     @State private var filter = SidebarFilter.all
     @AppStorage("repositorySort") private var sort = RepositorySort.name
+    @AppStorage("sidebarTab") private var tab = SidebarTab.repositories
+    @State private var selectedAppID: String?
+    @State private var appsError: String?
+    @Environment(\.openSettings) private var openSettings
 
     private var repositories: [Repository] {
         sorted(filteredRepositories)
@@ -57,7 +68,9 @@ struct MainWindowView: View {
             sidebar
                 .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 360)
         } detail: {
-            if let repository = store.selectedRepository {
+            if tab == .apps {
+                appDetail
+            } else if let repository = store.selectedRepository {
                 RepositoryDetailView(store: store, subscriptionManager: subscriptionManager, repository: repository)
                     .navigationTitle(repository.name)
                     .navigationSubtitle(repository.path)
@@ -88,11 +101,33 @@ struct MainWindowView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
+            Picker("Show", selection: $tab) {
+                ForEach(SidebarTab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+
+            if tab == .repositories {
+                repositoryList
+            } else {
+                appList
+            }
+
+            sidebarBar
+        }
+        .searchable(text: $search, placement: .sidebar, prompt: tab == .apps ? "Search apps" : "Search repositories")
+    }
+
+    private var repositoryList: some View {
+        VStack(spacing: 0) {
             Picker("Filter", selection: $filter) {
                 ForEach(SidebarFilter.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .controlSize(.small)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
 
@@ -107,6 +142,9 @@ struct MainWindowView: View {
                 } else {
                     groupSections
                 }
+                if filter == .all {
+                    RemoteRepositorySections(store: store, subscriptionManager: subscriptionManager, search: search)
+                }
             }
             .overlay {
                 if repositories.isEmpty, !store.repositories.isEmpty, groups.isEmpty || isNarrowed {
@@ -114,6 +152,84 @@ struct MainWindowView: View {
                 }
             }
 
+        }
+    }
+
+    // MARK: - Apps
+
+    private var apps: [AppStoreApp] {
+        let releases = store.releases
+        let matching = releases.apps.filter {
+            search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.bundleID.localizedCaseInsensitiveContains(search)
+        }
+        func released(_ app: AppStoreApp) -> Date {
+            guard sort == .releaseDate else { return .distantPast }
+            let repository = store.linkedRepository(for: app.id)
+            return releases.appStatus(app.id, repository: repository)?.platforms.compactMap(\.releaseDate).max() ?? .distantPast
+        }
+        return matching.sorted { first, second in
+            let a = released(first), b = released(second)
+            return a != b ? a > b : first.name.localizedStandardCompare(second.name) == .orderedAscending
+        }
+    }
+
+    private var selectedApp: AppStoreApp? {
+        store.releases.apps.first { $0.id == selectedAppID }
+    }
+
+    @ViewBuilder
+    private var appList: some View {
+        Group {
+            if !store.releases.hasAppStoreCredentials, store.releases.apps.isEmpty {
+                ContentUnavailableView {
+                    Label("No App Store Account", systemImage: "key")
+                } description: {
+                    Text("Add an App Store Connect key to list your apps.")
+                } actions: {
+                    Button("Open Settings") { openSettings() }
+                }
+            } else {
+                AppListView(store: store, apps: apps, selection: $selectedAppID)
+                    .overlay {
+                        if let appsError, store.releases.apps.isEmpty {
+                            Text(appsError).foregroundStyle(.red).padding()
+                        } else if store.releases.apps.isEmpty {
+                            ProgressView("Loading apps…")
+                        }
+                    }
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .task { await loadApps() }
+    }
+
+    @ViewBuilder
+    private var appDetail: some View {
+        if let app = selectedApp {
+            if let repository = store.linkedRepository(for: app.id) {
+                RepositoryDetailView(store: store, subscriptionManager: subscriptionManager, repository: repository)
+                    .navigationTitle(app.name)
+                    .navigationSubtitle(repository.path)
+                    .task(id: repository.id) { store.selectRepository(repository) }
+            } else {
+                AppDetailView(store: store, app: app)
+                    .id(app.id)
+            }
+        } else {
+            ContentUnavailableView("Select an App", systemImage: "app.dashed")
+        }
+    }
+
+    private func loadApps() async {
+        do {
+            try await store.releases.loadApps()
+            appsError = nil
+        } catch {
+            appsError = error.localizedDescription
+        }
+    }
+
+    private var sidebarBar: some View {
             HStack {
                 let actions = RepositoryActions(store: store, subscriptionManager: subscriptionManager)
                 Menu("Add", systemImage: "plus") {
@@ -137,13 +253,16 @@ struct MainWindowView: View {
                 if store.isImportingRepository || store.releases.isSyncing {
                     ProgressView().controlSize(.small)
                 }
-                Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refreshInBackground() } }
-                    .labelStyle(.iconOnly)
-                    .help("Refresh remotes and release status")
+                Button("Refresh", systemImage: "arrow.clockwise") {
+                    Task {
+                        await store.refreshInBackground()
+                        if tab == .apps { await loadApps() }
+                    }
+                }
+                .labelStyle(.iconOnly)
+                .help("Refresh remotes and release status")
             }
             .padding(10)
-        }
-        .searchable(text: $search, placement: .sidebar, prompt: "Search repositories")
     }
 
     // MARK: - Groups

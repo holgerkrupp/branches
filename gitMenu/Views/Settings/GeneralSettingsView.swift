@@ -9,6 +9,7 @@ struct GeneralSettingsView: View {
     @AppStorage(AppPreferences.notifyKey) private var notifies = false
     @State private var launchesAtLogin = LaunchAtStartup.isEnabled
     @State private var message: String?
+    @State private var cloudStatus = ""
 
     var body: some View {
         Form {
@@ -25,6 +26,13 @@ struct GeneralSettingsView: View {
                     Text(message).font(.callout).foregroundStyle(.secondary)
                 }
             }
+            Section("iCloud") {
+                Text(cloudStatus).foregroundStyle(.secondary)
+                Text("Folders stay on each Mac, and access tokens and keys stay in the Keychain.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .task { cloudStatus = await CloudLibrary.statusDescription() }
             Section {
                 ArchitectureSettingsView()
             }

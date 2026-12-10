@@ -7,7 +7,8 @@ struct MenuBarGitApp: App {
     @State private var subscriptionManager: SubscriptionManager
 
     init() {
-        let persistedData = UserDefaults.standard.data(forKey: "recentRepositories")
+        let persistedData = UserDefaults.standard.data(forKey: GitMenuStore.repositoriesKey)
+            ?? UserDefaults.standard.data(forKey: "recentRepositories")
             ?? UserDefaults.standard.data(forKey: "recentRepositoryBookmarks")
             ?? Data()
         let credentialsData = UserDefaults.standard.data(forKey: "gitHostAccounts") ?? Data()
@@ -20,7 +21,8 @@ struct MenuBarGitApp: App {
             initialValue: GitMenuStore(
                 service: GitService.mock,
                 subscriptionManager: subscriptionManager,
-                persistedRepositoriesData: persistedData
+                persistedRepositoriesData: persistedData,
+                releases: ReleaseStore(library: CloudLibrary.open())
             )
         )
         _subscriptionManager = State(initialValue: subscriptionManager)
