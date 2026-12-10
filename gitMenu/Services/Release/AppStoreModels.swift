@@ -47,16 +47,14 @@ nonisolated public enum AppStorePlatform: String, Codable, CaseIterable, Sendabl
 nonisolated public struct AppStoreMapping: Codable, Hashable, Sendable {
     public var appID: String
     public var appName: String
-    public var platform: AppStorePlatform
     /// Release tag name with `{version}` and optionally `{build}` placeholders.
     public var tagFormat: String
     /// `nil` tracks the repository's default branch.
     public var branch: String?
 
-    public init(appID: String, appName: String, platform: AppStorePlatform, tagFormat: String = "v{version}", branch: String? = nil) {
+    public init(appID: String, appName: String, tagFormat: String = "v{version}", branch: String? = nil) {
         self.appID = appID
         self.appName = appName
-        self.platform = platform
         self.tagFormat = tagFormat
         self.branch = branch
     }
@@ -83,7 +81,11 @@ nonisolated public struct AppStoreVersion: Codable, Hashable, Sendable {
         self.uploadedDate = uploadedDate
     }
 
-    public var isLive: Bool { state == "READY_FOR_DISTRIBUTION" || state == "READY_FOR_SALE" }
+    public var isLive: Bool { Self.isLive(state) }
+
+    public static func isLive(_ state: String) -> Bool {
+        state == "READY_FOR_DISTRIBUTION" || state == "READY_FOR_SALE"
+    }
     public var stateTitle: String { Self.title(for: state) }
 
     public static func title(for state: String) -> String {
@@ -125,31 +127,40 @@ nonisolated public struct AppStoreTransition: Codable, Hashable, Sendable {
     }
 }
 
-/// Everything cached about a linked app.
-nonisolated public struct AppStoreStatus: Codable, Equatable, Sendable {
-    public var appID: String
+/// Release state of an app on one platform.
+nonisolated public struct AppStorePlatformStatus: Codable, Equatable, Sendable, Identifiable {
     public var platform: AppStorePlatform
-    public var fetchedAt: Date
     /// The most recently created version.
     public var current: AppStoreVersion?
     /// The version customers can download.
     public var live: AppStoreVersion?
     public var latestBuild: AppStoreBuild?
+    /// The newest submissions. Missing in caches written by earlier versions.
+    public var recent: [AppStoreVersion]?
     /// Oldest first.
     public var history: [AppStoreTransition]
 
-    public init(appID: String, platform: AppStorePlatform, fetchedAt: Date, current: AppStoreVersion? = nil, live: AppStoreVersion? = nil, latestBuild: AppStoreBuild? = nil, history: [AppStoreTransition] = []) {
-        self.appID = appID
+    public var id: AppStorePlatform { platform }
+
+    public init(platform: AppStorePlatform, current: AppStoreVersion? = nil, live: AppStoreVersion? = nil, latestBuild: AppStoreBuild? = nil, recent: [AppStoreVersion]? = nil, history: [AppStoreTransition] = []) {
         self.platform = platform
-        self.fetchedAt = fetchedAt
         self.current = current
         self.live = live
         self.latestBuild = latestBuild
+        self.recent = recent
         self.history = history
     }
 
     public var statusChangedDate: Date? {
         history.last { $0.versionString == current?.versionString && $0.state == current?.state }?.date
+    }
+
+    /// When the live version became available. The API has no release date, so this is
+    /// the day the app was first seen live, else the build's upload date.
+    public var releaseDate: Date? {
+        guard let live else { return nil }
+        return history.first { $0.versionString == live.versionString && AppStoreVersion.isLive($0.state) }?.date
+            ?? live.uploadedDate ?? live.createdDate
     }
 
     /// The newest TestFlight build when it is not the one attached to the current version.
@@ -158,5 +169,62 @@ nonisolated public struct AppStoreStatus: Codable, Equatable, Sendable {
         if latestBuild.buildNumber == current?.buildNumber, latestBuild.version == current?.versionString { return nil }
         if let attached = current?.uploadedDate, let uploaded = latestBuild.uploadedDate, uploaded <= attached { return nil }
         return latestBuild
+    }
+}
+
+nonisolated public struct ReleaseTagSuggestion: Equatable, Sendable {
+    public let tag: String
+    public let detail: String
+}
+
+/// Everything cached about a linked app.
+nonisolated public struct AppStoreStatus: Codable, Equatable, Sendable {
+    public var appID: String
+    public var fetchedAt: Date
+    /// One entry for each platform the app has, in a fixed order.
+    public var platforms: [AppStorePlatformStatus]
+
+    public init(appID: String, fetchedAt: Date, platforms: [AppStorePlatformStatus]) {
+        self.appID = appID
+        self.fetchedAt = fetchedAt
+        self.platforms = platforms
+    }
+
+    public subscript(platform: AppStorePlatform) -> AppStorePlatformStatus? {
+        platforms.first { $0.platform == platform }
+    }
+
+    /// Tag names for the recent submissions, newest first.
+    public func tagSuggestions(for mapping: AppStoreMapping) -> [ReleaseTagSuggestion] {
+        let submissions = platforms.flatMap { status in
+            (status.recent ?? [status.current, status.live].compactMap { $0 }).map { (status.platform, $0) }
+        }
+        .sorted { ($0.1.createdDate ?? .distantPast) > ($1.1.createdDate ?? .distantPast) }
+
+        var tags: [String] = []
+        var details: [String: [String]] = [:]
+        for (platform, version) in submissions {
+            let tag = mapping.tagName(version: version.versionString, build: version.buildNumber)
+            let detail = "\(platform.title) \(version.versionString) · \(version.stateTitle)"
+            if details[tag] == nil { tags.append(tag) }
+            if details[tag]?.contains(detail) != true { details[tag, default: []].append(detail) }
+        }
+        return tags.map { ReleaseTagSuggestion(tag: $0, detail: details[$0, default: []].joined(separator: ", ")) }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case appID, fetchedAt, platforms
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        appID = try values.decode(String.self, forKey: .appID)
+        fetchedAt = try values.decode(Date.self, forKey: .fetchedAt)
+        if let platforms = try values.decodeIfPresent([AppStorePlatformStatus].self, forKey: .platforms) {
+            self.platforms = platforms
+        } else {
+            // Caches written for a single chosen platform keep their observed history.
+            platforms = [try AppStorePlatformStatus(from: decoder)]
+        }
     }
 }

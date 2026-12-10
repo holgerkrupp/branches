@@ -167,6 +167,13 @@ struct RepositoryListView: View {
 
     @ViewBuilder
     private func repositoryIconView(for repository: Repository) -> some View {
+        RepositoryIconView(repository: repository, size: 20) {
+            markerIconView(for: repository)
+        }
+    }
+
+    @ViewBuilder
+    private func markerIconView(for repository: Repository) -> some View {
         switch repository.icon {
         case let .file(path):
             if let image = NSImage(contentsOfFile: path) {

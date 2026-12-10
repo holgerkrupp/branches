@@ -23,10 +23,12 @@ final class ReleaseStore {
         var accountRepositories: [GitHubRepository] = []
         /// Fork and archive flags by lowercased `owner/name`.
         var metadata: [String: GitHubRepository] = [:]
+        /// Optional so files written before groups existed still load.
+        var groups: [RepositoryGroup]?
     }
 
     private var state: State
-    private(set) var unshipped: [String: UnshippedState] = [:]
+    private(set) var unshipped: [String: [AppStorePlatform: UnshippedState]] = [:]
     private(set) var errors: [String: String] = [:]
     private(set) var isSyncing = false
     private(set) var apps: [AppStoreApp] = []
@@ -86,6 +88,13 @@ final class ReleaseStore {
     func setHidden(_ hidden: Bool, for repository: Repository) {
         if hidden { state.hidden.insert(repository.stableKey) } else { state.hidden.remove(repository.stableKey) }
         save()
+    }
+
+    // MARK: - Groups
+
+    var groups: [RepositoryGroup] {
+        get { state.groups ?? [] }
+        set { state.groups = newValue; save() }
     }
 
     // MARK: - GitHub
@@ -189,12 +198,22 @@ final class ReleaseStore {
 
     func status(for repository: Repository) -> AppStoreStatus? {
         guard let mapping = mapping(for: repository), let status = state.statuses[repository.stableKey],
-              status.appID == mapping.appID, status.platform == mapping.platform else { return nil }
+              status.appID == mapping.appID else { return nil }
         return status
     }
 
-    func unshippedState(for repository: Repository) -> UnshippedState? {
-        mapping(for: repository) == nil ? nil : unshipped[repository.stableKey]
+    /// The most recent release on any platform.
+    func releaseDate(for repository: Repository) -> Date? {
+        status(for: repository)?.platforms.compactMap(\.releaseDate).max()
+    }
+
+    func unshippedStates(for repository: Repository) -> [AppStorePlatform: UnshippedState] {
+        mapping(for: repository) == nil ? [:] : unshipped[repository.stableKey] ?? [:]
+    }
+
+    /// The largest backlog of any platform.
+    func unshippedCount(for repository: Repository) -> Int {
+        unshippedStates(for: repository).values.compactMap(\.count).max() ?? 0
     }
 
     func setMapping(_ mapping: AppStoreMapping?, for repository: Repository) async {
@@ -226,7 +245,7 @@ final class ReleaseStore {
         }
         errors.merge(result.errors) { _, new in new }
         save()
-        for key in result.changed { notify(key) }
+        for change in result.changed { notify(change) }
         await updateUnshipped(repositories)
     }
 
@@ -245,13 +264,17 @@ final class ReleaseStore {
         for repository in repositories {
             guard let mapping = mapping(for: repository), let status = status(for: repository),
                   let branch = mapping.branch ?? repository.defaultBranchName else { continue }
-            unshipped[repository.stableKey] = await UnshippedCommitsService().unshipped(
-                at: repository.url,
-                isRemote: repository.source.isRemote,
-                branch: branch,
-                mapping: mapping,
-                live: status.live
-            )
+            var states: [AppStorePlatform: UnshippedState] = [:]
+            for platform in status.platforms {
+                states[platform.platform] = await UnshippedCommitsService().unshipped(
+                    at: repository.url,
+                    isRemote: repository.source.isRemote,
+                    branch: branch,
+                    mapping: mapping,
+                    live: platform.live
+                )
+            }
+            unshipped[repository.stableKey] = states
         }
     }
 
@@ -261,13 +284,14 @@ final class ReleaseStore {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
     }
 
-    private func notify(_ key: String) {
+    private func notify(_ change: ReleaseSynchronizer.Change) {
         guard UserDefaults.standard.bool(forKey: AppPreferences.notifyKey), Bundle.main.bundleIdentifier != nil,
-              let mapping = state.mappings[key], let version = state.statuses[key]?.current else { return }
+              let mapping = state.mappings[change.key],
+              let version = state.statuses[change.key]?[change.platform]?.current else { return }
         let content = UNMutableNotificationContent()
-        content.title = mapping.appName
+        content.title = "\(mapping.appName) (\(change.platform.title))"
         content.body = "Version \(version.versionString) is now \(version.stateTitle)."
         content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key, content: content, trigger: nil))
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "\(change.key)-\(change.platform.rawValue)", content: content, trigger: nil))
     }
 }

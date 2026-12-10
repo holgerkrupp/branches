@@ -139,6 +139,10 @@ struct GitGraphView: View {
                     store.createBranch(named: branchName, from: commit.id)
                 }
 
+                Button("Add Tag...", systemImage: "tag") {
+                    store.promptForTag(on: commit.id)
+                }
+
                 Button("Cherry-Pick Commit", systemImage: "square.stack.3d.up") {
                     store.cherryPick(commitID: commit.id)
                 }

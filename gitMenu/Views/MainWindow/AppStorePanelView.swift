@@ -11,50 +11,16 @@ struct AppStorePanelView: View {
     var body: some View {
         let status = store.releases.status(for: repository)
 
-        Section("App Store — \(mapping.appName) (\(mapping.platform.title))") {
+        Section("App Store — \(mapping.appName)") {
             if let error = store.releases.errors[repository.stableKey] {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
             }
             if !store.releases.hasAppStoreCredentials {
                 Text("Add an App Store Connect key in Settings to update this.").foregroundStyle(.secondary)
             }
-
-            if let current = status?.current {
-                LabeledContent("Version", value: current.versionString)
-                LabeledContent("State") {
-                    Label(current.stateTitle, systemImage: current.symbolName).foregroundStyle(current.tint)
-                }
-                if let changed = status?.statusChangedDate {
-                    LabeledContent("Status Since", value: changed.formatted(date: .abbreviated, time: .omitted))
-                }
-                if let build = current.buildNumber {
-                    LabeledContent("Build", value: build)
-                }
-                if let uploaded = current.uploadedDate {
-                    LabeledContent("Build Uploaded", value: uploaded.formatted(date: .abbreviated, time: .shortened))
-                }
-                if let live = status?.live, live.versionString != current.versionString {
-                    LabeledContent("Live Version", value: live.versionString)
-                }
-                if let build = status?.newerBuild {
-                    LabeledContent("Newer TestFlight Build") {
-                        Text([build.version, "(\(build.buildNumber))", build.uploadedDate?.formatted(date: .abbreviated, time: .omitted)]
-                            .compactMap { $0 }.joined(separator: " "))
-                    }
-                }
-                if let history = status?.history, !history.isEmpty {
-                    DisclosureGroup("Observed Status Changes") {
-                        ForEach(history.reversed(), id: \.self) { transition in
-                            LabeledContent(
-                                "\(transition.versionString) · \(AppStoreVersion.title(for: transition.state))",
-                                value: transition.date.formatted(date: .abbreviated, time: .omitted)
-                            )
-                        }
-                    }
-                }
-            } else if status != nil {
-                Text("No App Store versions for \(mapping.platform.title).").foregroundStyle(.secondary)
-            } else {
+            if let status, status.platforms.isEmpty {
+                Text("No App Store versions or TestFlight builds yet.").foregroundStyle(.secondary)
+            } else if status == nil {
                 Text("Not fetched yet.").foregroundStyle(.secondary)
             }
 
@@ -73,6 +39,52 @@ struct AppStorePanelView: View {
                 }
                 Button("Refresh") { Task { await store.releases.synchronize([repository]) } }
                     .disabled(store.releases.isSyncing || !store.releases.hasAppStoreCredentials)
+            }
+        }
+
+        ForEach(status?.platforms ?? []) { platform in
+            Section(platform.platform.title) {
+                details(platform)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func details(_ status: AppStorePlatformStatus) -> some View {
+        if let current = status.current {
+            LabeledContent("Version", value: current.versionString)
+            LabeledContent("State") {
+                Label(current.stateTitle, systemImage: current.symbolName).foregroundStyle(current.tint)
+            }
+            if let changed = status.statusChangedDate {
+                LabeledContent("Status Since", value: changed.formatted(date: .abbreviated, time: .omitted))
+            }
+            if let build = current.buildNumber {
+                LabeledContent("Build", value: build)
+            }
+            if let uploaded = current.uploadedDate {
+                LabeledContent("Build Uploaded", value: uploaded.formatted(date: .abbreviated, time: .shortened))
+            }
+            if let live = status.live, live.versionString != current.versionString {
+                LabeledContent("Live Version", value: live.versionString)
+            }
+        } else {
+            Text("No App Store version yet.").foregroundStyle(.secondary)
+        }
+        if let build = status.newerBuild {
+            LabeledContent("Newer TestFlight Build") {
+                Text([build.version, "(\(build.buildNumber))", build.uploadedDate?.formatted(date: .abbreviated, time: .omitted)]
+                    .compactMap { $0 }.joined(separator: " "))
+            }
+        }
+        if !status.history.isEmpty {
+            DisclosureGroup("Observed Status Changes") {
+                ForEach(status.history.reversed(), id: \.self) { transition in
+                    LabeledContent(
+                        "\(transition.versionString) · \(AppStoreVersion.title(for: transition.state))",
+                        value: transition.date.formatted(date: .abbreviated, time: .omitted)
+                    )
+                }
             }
         }
     }

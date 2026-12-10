@@ -11,7 +11,10 @@ nonisolated public struct UnshippedCommit: Hashable, Sendable, Identifiable {
 }
 
 nonisolated public struct UnshippedCommits: Equatable, Sendable {
-    public let tag: String
+    /// Tag name or commit hash the release was built from.
+    public let base: String
+    public let source: ReleaseSource
+    public let version: String
     public let branch: String
     public let count: Int
     /// Newest first, limited to the most recent ones.
@@ -20,7 +23,8 @@ nonisolated public struct UnshippedCommits: Equatable, Sendable {
 
 nonisolated public enum UnshippedState: Equatable, Sendable {
     case noLiveRelease
-    case tagNotFound(String)
+    /// Neither the expected tag nor a commit identifying the version exists.
+    case releaseNotFound(tag: String, version: String)
     case branchNotFound(String)
     case commits(UnshippedCommits)
 
@@ -36,6 +40,8 @@ nonisolated public struct UnshippedCommitsService: Sendable {
 
     public init() {}
 
+    /// Runs off the main actor: scanning history for a release takes a moment.
+    @concurrent
     public func unshipped(
         at url: URL,
         isRemote: Bool,
@@ -46,9 +52,18 @@ nonisolated public struct UnshippedCommitsService: Sendable {
     ) async -> UnshippedState {
         guard let live else { return .noLiveRelease }
         let tag = mapping.tagName(version: live.versionString, build: live.buildNumber)
-        guard let from = await commit("refs/tags/\(tag)", in: url) else { return .tagNotFound(tag) }
+        let tagged = await commit("refs/tags/\(tag)", in: url)
         let reference = (isRemote ? "refs/remotes/origin/" : "refs/heads/") + branch
         guard let to = await commit(reference, in: url) else { return .branchNotFound(branch) }
+
+        let from: String, base: String, source: ReleaseSource
+        if let tagged {
+            (from, base, source) = (tagged, tag, .tag)
+        } else if let found = await ReleaseCommitFinder().find(version: live.versionString, on: to, in: url) {
+            (from, base, source) = (found.commit, found.commit, found.source)
+        } else {
+            return .releaseNotFound(tag: tag, version: live.versionString)
+        }
 
         do {
             let range = "\(from)..\(to)"
@@ -59,13 +74,15 @@ nonisolated public struct UnshippedCommitsService: Sendable {
                 return fields.count == 4 ? UnshippedCommit(id: fields[0], author: fields[1], date: fields[2], message: fields[3]) : nil
             }
             return .commits(UnshippedCommits(
-                tag: tag,
+                base: base,
+                source: source,
+                version: live.versionString,
                 branch: branch,
                 count: Int(count.trimmingCharacters(in: .whitespacesAndNewlines)) ?? commits.count,
                 commits: commits
             ))
         } catch {
-            return .tagNotFound(tag)
+            return .releaseNotFound(tag: tag, version: live.versionString)
         }
     }
 

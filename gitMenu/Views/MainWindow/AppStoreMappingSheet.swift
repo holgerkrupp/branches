@@ -1,13 +1,12 @@
 import SwiftUI
 
-/// Chooses the app, platform and release tag format for a repository.
+/// Chooses the app and release tag format for a repository. Platforms are detected.
 struct AppStoreMappingSheet: View {
     let store: GitMenuStore
     let repository: Repository
 
     @Environment(\.dismiss) private var dismiss
     @State private var appID = ""
-    @State private var platform = AppStorePlatform.iOS
     @State private var tagFormat = "v{version}"
     @State private var branch = ""
     @State private var isLoading = false
@@ -27,15 +26,12 @@ struct AppStoreMappingSheet: View {
                             Text("\(app.name) — \(app.bundleID)").tag(app.id)
                         }
                     }
-                    Picker("Platform", selection: $platform) {
-                        ForEach(AppStorePlatform.allCases) { Text($0.title).tag($0) }
-                    }
                     TextField("Release Tag Format", text: $tagFormat, prompt: Text("v{version}"))
                     Picker("Tracked Branch", selection: $branch) {
                         Text("Default (\(repository.defaultBranchName ?? "none"))").tag("")
                         ForEach(repository.branches) { Text($0.name).tag($0.name) }
                     }
-                    Text("Use {version} and optionally {build}, matching the tags you create for releases.")
+                    Text("Platforms are detected automatically. Use {version} and optionally {build}, matching the tags you create for releases.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -61,7 +57,6 @@ struct AppStoreMappingSheet: View {
                     save(AppStoreMapping(
                         appID: appID,
                         appName: name,
-                        platform: platform,
                         tagFormat: tagFormat.trimmingCharacters(in: .whitespaces),
                         branch: branch.isEmpty ? nil : branch
                     ))
@@ -71,11 +66,10 @@ struct AppStoreMappingSheet: View {
             }
             .padding()
         }
-        .frame(width: 480, height: 420)
+        .frame(width: 480, height: 390)
         .task {
             if let mapping = store.releases.mapping(for: repository) {
                 appID = mapping.appID
-                platform = mapping.platform
                 tagFormat = mapping.tagFormat
                 branch = mapping.branch ?? ""
             }

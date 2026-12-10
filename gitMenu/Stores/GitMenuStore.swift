@@ -350,6 +350,26 @@ final class GitMenuStore {
         }
     }
 
+    /// Asks for a tag name, offering the App Store submissions, and tags the commit.
+    func promptForTag(on commitID: String) {
+        guard let repository = selectedRepository, !repository.source.isRemote, !isImportingRepository else { return }
+        let mapping = releases.mapping(for: repository)
+        let suggestions = mapping.flatMap { releases.status(for: repository)?.tagSuggestions(for: $0) } ?? []
+
+        guard let request = ReleaseTagPrompt.request(
+            commit: commitID,
+            suggestions: suggestions,
+            existingTags: service.tagNames(in: repository),
+            canPush: repository.hasRemote
+        ) else { return }
+
+        // Without remote features the tag is still created locally.
+        let push = request.push && subscriptionManager.requestAccess(to: .push)
+        performRepositoryMutation(progressText: "Tagging \(commitID.prefix(7))...", repository: repository) { service, repository in
+            try service.createTag(named: request.name, at: commitID, push: push, in: repository)
+        }
+    }
+
     func pullRequestURL(for sourceBranch: String) -> URL? {
         guard let repository = selectedRepository else { return nil }
         return service.pullRequestURL(for: repository, sourceBranch: sourceBranch)

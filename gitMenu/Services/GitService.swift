@@ -18,6 +18,8 @@ nonisolated protocol GitServiceProtocol: Sendable {
     func merge(branch: String, into repository: Repository) throws -> Repository
     func cherryPick(commitID: String, in repository: Repository) throws -> Repository
     func createBranch(named branch: String, from commitID: String, in repository: Repository) throws -> Repository
+    func createTag(named tag: String, at commitID: String, push: Bool, in repository: Repository) throws -> Repository
+    func tagNames(in repository: Repository) -> Set<String>
     func pullRequestURL(for repository: Repository, sourceBranch: String) -> URL?
 }
 
@@ -321,6 +323,32 @@ extension GitService {
 
         _ = try runGit(["branch", branch, commitID], in: repository.url)
         return try openRepository(at: repository.url, selectedBranch: nil)
+    }
+
+    func createTag(named tag: String, at commitID: String, push: Bool, in repository: Repository) throws -> Repository {
+        guard !repository.source.isRemote else {
+            throw GitServiceError.readOnlyRepository
+        }
+
+        // A lightweight tag, so no message or signing key is needed.
+        _ = try runGit(["tag", "--no-sign", "--", tag, commitID], in: repository.url)
+
+        if push {
+            do {
+                let branch = repository.currentBranchName ?? repository.defaultBranchName ?? "main"
+                let remote = try preferredPushRemote(in: repository, branch: branch)
+                _ = try runGit(["push", remote, "refs/tags/\(tag)"], in: repository.url, environment: remoteCommandEnvironment)
+            } catch {
+                throw GitServiceError.gitCommandFailed("Tag “\(tag)” was created, but pushing it failed. \(error.localizedDescription)")
+            }
+        }
+
+        return try openRepository(at: repository.url, selectedBranch: nil)
+    }
+
+    func tagNames(in repository: Repository) -> Set<String> {
+        let output = (try? runGit(["tag", "--list"], in: repository.url)) ?? ""
+        return Set(output.split(separator: "\n").map(String.init))
     }
 
     func pullRequestURL(for repository: Repository, sourceBranch: String) -> URL? {

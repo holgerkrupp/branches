@@ -92,45 +92,69 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         return apps
     }
 
-    public func versions(appID: String, platform: AppStorePlatform) async throws -> [AppStoreVersion] {
-        let page = try await page(url("/v1/apps/\(appID)/appStoreVersions", [
-            "filter[platform]": platform.rawValue,
-            "include": "build",
-            "limit": "20"
-        ]))
-        let builds = Dictionary((page.included ?? []).filter { $0.type == "builds" }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-
-        return page.data.compactMap { resource in
-            guard let attributes = resource.attributes, let version = attributes.versionString,
-                  let state = attributes.appVersionState ?? attributes.appStoreState else { return nil }
-            let build = resource.relationships?.build?.data.flatMap { builds[$0.id] }
-            return AppStoreVersion(
-                versionString: version,
-                state: state,
-                createdDate: Self.date(attributes.createdDate),
-                buildNumber: build?.attributes?.version,
-                uploadedDate: Self.date(build?.attributes?.uploadedDate)
-            )
+    /// Versions of every platform the app has, newest first.
+    public func versions(appID: String) async throws -> [AppStorePlatform: [AppStoreVersion]] {
+        var next: URL? = url("/v1/apps/\(appID)/appStoreVersions", ["include": "build", "limit": "200"])
+        var result: [AppStorePlatform: [AppStoreVersion]] = [:]
+        var count = 0
+        while let current = next, count < 1_000 {
+            let page = try await page(current)
+            let builds = Dictionary((page.included ?? []).filter { $0.type == "builds" }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for resource in page.data {
+                guard let attributes = resource.attributes, let version = attributes.versionString,
+                      let platform = attributes.platform.flatMap(AppStorePlatform.init(rawValue:)),
+                      let state = attributes.appVersionState ?? attributes.appStoreState else { continue }
+                let build = resource.relationships?.build?.data.flatMap { builds[$0.id] }
+                result[platform, default: []].append(AppStoreVersion(
+                    versionString: version,
+                    state: state,
+                    createdDate: Self.date(attributes.createdDate),
+                    buildNumber: build?.attributes?.version,
+                    uploadedDate: Self.date(build?.attributes?.uploadedDate)
+                ))
+            }
+            count += page.data.count
+            next = page.links?.next.flatMap(URL.init(string:))
         }
-        .sorted { ($0.createdDate ?? .distantPast) > ($1.createdDate ?? .distantPast) }
+        return result.mapValues { versions in
+            versions.sorted { ($0.createdDate ?? .distantPast) > ($1.createdDate ?? .distantPast) }
+        }
     }
 
-    public func latestBuild(appID: String, platform: AppStorePlatform) async throws -> AppStoreBuild? {
-        let page = try await page(url("/v1/builds", [
+    /// The newest TestFlight build of every platform. `expected` platforms missing from
+    /// the app's most recent builds are asked for one by one.
+    public func latestBuilds(appID: String, expected: Set<AppStorePlatform>) async throws -> [AppStorePlatform: AppStoreBuild] {
+        var result = try await builds(appID: appID, platform: nil)
+        for platform in AppStorePlatform.allCases where expected.contains(platform) && result[platform] == nil {
+            result[platform] = try await builds(appID: appID, platform: platform)[platform]
+        }
+        return result
+    }
+
+    private func builds(appID: String, platform: AppStorePlatform?) async throws -> [AppStorePlatform: AppStoreBuild] {
+        var query = [
             "filter[app]": appID,
-            "filter[preReleaseVersion.platform]": platform.rawValue,
             "include": "preReleaseVersion",
             "sort": "-uploadedDate",
-            "limit": "1"
-        ]))
-        guard let resource = page.data.first, let number = resource.attributes?.version else { return nil }
-        let preRelease = resource.relationships?.preReleaseVersion?.data
-        let marketing = (page.included ?? []).first { $0.type == "preReleaseVersions" && $0.id == preRelease?.id }
-        return AppStoreBuild(
-            version: marketing?.attributes?.version,
-            buildNumber: number,
-            uploadedDate: Self.date(resource.attributes?.uploadedDate)
-        )
+            "limit": platform == nil ? "200" : "1"
+        ]
+        query["filter[preReleaseVersion.platform]"] = platform?.rawValue
+        let page = try await page(url("/v1/builds", query))
+        let releases = Dictionary((page.included ?? []).filter { $0.type == "preReleaseVersions" }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        var result: [AppStorePlatform: AppStoreBuild] = [:]
+        for resource in page.data {
+            let release = resource.relationships?.preReleaseVersion?.data.flatMap { releases[$0.id] }
+            guard let number = resource.attributes?.version,
+                  let found = platform ?? release?.attributes?.platform.flatMap(AppStorePlatform.init(rawValue:)),
+                  result[found] == nil else { continue }
+            result[found] = AppStoreBuild(
+                version: release?.attributes?.version,
+                buildNumber: number,
+                uploadedDate: Self.date(resource.attributes?.uploadedDate)
+            )
+        }
+        return result
     }
 
     // MARK: - Transport
@@ -151,6 +175,7 @@ nonisolated public struct AppStoreConnectClient: Sendable {
             let createdDate: String?
             let uploadedDate: String?
             let version: String?
+            let platform: String?
         }
         struct Resource: Decodable {
             let type: String
