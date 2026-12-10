@@ -124,11 +124,16 @@ public struct ArchitectureLayoutEngine {
     public var horizontalSpacing: CGFloat
     public var verticalSpacing: CGFloat
     public var canvasPadding: CGFloat
+    /// When set, a layer is split into multiple rows instead of growing
+    /// indefinitely in width. `nil` preserves the traditional single-row
+    /// layout for callers that need it.
+    public var maximumNodesPerRow: Int?
 
-    public init(horizontalSpacing: CGFloat = 80, verticalSpacing: CGFloat = 64, canvasPadding: CGFloat = 32) {
+    public init(horizontalSpacing: CGFloat = 80, verticalSpacing: CGFloat = 64, canvasPadding: CGFloat = 32, maximumNodesPerRow: Int? = nil) {
         self.horizontalSpacing = max(0, horizontalSpacing)
         self.verticalSpacing = max(0, verticalSpacing)
         self.canvasPadding = max(0, canvasPadding)
+        self.maximumNodesPerRow = maximumNodesPerRow.map { max(1, $0) }
     }
 
     public func layout(_ graph: ArchitectureGraph) -> ArchitectureLayout {
@@ -148,37 +153,83 @@ public struct ArchitectureLayoutEngine {
         }
         let componentLayers = assignLayers(componentIDs: componentIDs, edges: componentEdges, nodes: nodes, componentByNode: componentByNode)
 
-        var positions: [String: CGPoint] = [:]
-        let layerGroups = Dictionary(grouping: nodes.keys) { componentLayers[componentByNode[$0]!] ?? 0 }
-        var cursorY = canvasPadding
-        for layer in layerGroups.keys.sorted() {
-            let layerNodeIDs = layerGroups[layer]!.sorted { ($0, $1) < ($1, $0) }
-            var cursorX = canvasPadding
-            for id in layerNodeIDs {
-                let node = nodes[id]!
-                // A small stable offset for nodes in the same SCC makes cycles readable.
-                let componentMembers = nodes.keys.filter { componentByNode[$0] == componentByNode[id] }.sorted()
-                let memberOffset = CGFloat(componentMembers.firstIndex(of: id) ?? 0) * (verticalSpacing * 0.35)
-                positions[id] = CGPoint(x: cursorX + node.size.width / 2, y: cursorY + node.size.height / 2 + memberOffset)
-                cursorX += node.size.width + horizontalSpacing
-            }
-            let maxHeight = layerNodeIDs.map { nodes[$0]!.size.height }.max() ?? 0
-            cursorY += maxHeight + verticalSpacing
+        let nodeLayers = Dictionary(uniqueKeysWithValues: nodes.keys.map {
+            ($0, componentLayers[componentByNode[$0]!] ?? 0)
+        })
+        var layerGroups = Dictionary(grouping: nodes.keys) { nodeLayers[$0] ?? 0 }
+        for layer in layerGroups.keys {
+            layerGroups[layer] = layerGroups[layer]!.sorted()
         }
 
-        // Barycentric refinement reduces crossings without depending on hash order.
+        // Refine only the order within each layer. Moving nodes independently can
+        // pull several frames onto the same coordinates, so coordinates are
+        // assigned only after the ordering pass has finished.
+        let sortedLayers = layerGroups.keys.sorted()
         for _ in 0..<3 {
-            for layer in layerGroups.keys.sorted() {
-                for id in layerGroups[layer]!.sorted() {
-                    let neighbors = validEdges.flatMap { edge -> [String] in
-                        if edge.source == id { return [edge.destination] }
-                        if edge.destination == id { return [edge.source] }
-                        return []
-                    }.compactMap { positions[$0]?.x }
-                    guard !neighbors.isEmpty else { continue }
-                    positions[id]!.x = (positions[id]!.x + neighbors.reduce(0, +) / CGFloat(neighbors.count)) / 2
-                }
+            for layer in sortedLayers.dropFirst() {
+                let ranks = nodeRanks(in: layerGroups)
+                let originalRanks = Dictionary(uniqueKeysWithValues: layerGroups[layer]!.enumerated().map { ($0.element, $0.offset) })
+                layerGroups[layer] = order(
+                    layerGroups[layer]!,
+                    originalRanks: originalRanks,
+                    neighborRanks: ranks,
+                    neighbors: { id in
+                        validEdges.compactMap { edge in
+                            edge.destination == id && (nodeLayers[edge.source] ?? layer) < layer ? edge.source : nil
+                        }
+                    }
+                )
             }
+
+            for layer in sortedLayers.dropLast().reversed() {
+                let ranks = nodeRanks(in: layerGroups)
+                let originalRanks = Dictionary(uniqueKeysWithValues: layerGroups[layer]!.enumerated().map { ($0.element, $0.offset) })
+                layerGroups[layer] = order(
+                    layerGroups[layer]!,
+                    originalRanks: originalRanks,
+                    neighborRanks: ranks,
+                    neighbors: { id in
+                        validEdges.compactMap { edge in
+                            edge.source == id && (nodeLayers[edge.destination] ?? layer) > layer ? edge.destination : nil
+                        }
+                    }
+                )
+            }
+        }
+
+        var rows: [(layer: Int, nodeIDs: [String])] = []
+        for layer in sortedLayers {
+            let ids = layerGroups[layer]!
+            guard let maximumNodesPerRow else {
+                rows.append((layer: layer, nodeIDs: ids))
+                continue
+            }
+
+            var start = 0
+            while start < ids.count {
+                let end = min(start + maximumNodesPerRow, ids.count)
+                rows.append((layer: layer, nodeIDs: Array(ids[start..<end])))
+                start = end
+            }
+        }
+
+        let rowWidths = rows.map { row in
+            let nodesWidth = row.nodeIDs.reduce(CGFloat.zero) { $0 + nodes[$1]!.size.width }
+            return nodesWidth + CGFloat(max(0, row.nodeIDs.count - 1)) * horizontalSpacing
+        }
+        let contentWidth = rowWidths.max() ?? 0
+        var positions: [String: CGPoint] = [:]
+        var cursorY = canvasPadding
+        for (row, rowWidth) in zip(rows, rowWidths) {
+            let layerNodeIDs = row.nodeIDs
+            let maxHeight = layerNodeIDs.map { nodes[$0]!.size.height }.max() ?? 0
+            var cursorX = canvasPadding + (contentWidth - rowWidth) / 2
+            for id in layerNodeIDs {
+                let node = nodes[id]!
+                positions[id] = CGPoint(x: cursorX + node.size.width / 2, y: cursorY + maxHeight / 2)
+                cursorX += node.size.width + horizontalSpacing
+            }
+            cursorY += maxHeight + verticalSpacing
         }
 
         let nodeLayouts = nodes.keys.sorted().compactMap { id -> ArchitectureNodeLayout? in
@@ -198,6 +249,36 @@ public struct ArchitectureLayoutEngine {
     }
 
     private struct Pair: Hashable { let a: Int; let b: Int; init(_ a: Int, _ b: Int) { self.a = a; self.b = b } }
+
+    private func nodeRanks(in layers: [Int: [String]]) -> [String: Int] {
+        Dictionary(uniqueKeysWithValues: layers.values.flatMap { ids in
+            ids.enumerated().map { ($0.element, $0.offset) }
+        })
+    }
+
+    private func order(
+        _ ids: [String],
+        originalRanks: [String: Int],
+        neighborRanks: [String: Int],
+        neighbors: (String) -> [String]
+    ) -> [String] {
+        let barycenters = Dictionary(uniqueKeysWithValues: ids.map { id -> (String, Double?) in
+            let ranks = neighbors(id).compactMap { neighborRanks[$0] }.map(Double.init)
+            guard !ranks.isEmpty else { return (id, nil) }
+            return (id, ranks.reduce(0, +) / Double(ranks.count))
+        })
+
+        return ids.sorted { lhs, rhs in
+            switch (barycenters[lhs] ?? nil, barycenters[rhs] ?? nil) {
+            case let (left?, right?) where left != right:
+                return left < right
+            default:
+                let left = originalRanks[lhs] ?? 0
+                let right = originalRanks[rhs] ?? 0
+                return left == right ? lhs < rhs : left < right
+            }
+        }
+    }
 
     private func stronglyConnectedComponents(nodes: [String], edges: [ArchitectureEdge]) -> [String: Int] {
         var index = 0, stack: [String] = [], onStack = Set<String>(), indexes = [String: Int](), low = [String: Int](), result = [String: Int](), component = 0

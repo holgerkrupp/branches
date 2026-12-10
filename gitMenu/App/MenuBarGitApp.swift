@@ -63,6 +63,19 @@ struct MenuBarGitApp: App {
         .menuBarExtraStyle(.window)
         .windowResizability(.contentMinSize)
 
+        Window("Architecture", id: "architecture") {
+            ArchitectureWindowView(store: store)
+                .persistedWindowSize(
+                    widthKey: "architectureWindowWidth",
+                    heightKey: "architectureWindowHeight",
+                    defaultSize: CGSize(width: 1040, height: 760),
+                    minSize: CGSize(width: 720, height: 520),
+                    maxSize: CGSize(width: 2200, height: 1600)
+                )
+        }
+        .windowResizability(.contentMinSize)
+        .defaultLaunchBehavior(.suppressed)
+
         Settings {
             SettingsView(
                 credentialsStore: credentialsStore,

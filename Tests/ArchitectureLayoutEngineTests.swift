@@ -74,6 +74,41 @@ final class ArchitectureLayoutEngineTests: XCTestCase {
         XCTAssertEqual(layout.edges.map(\.id), ["ab"])
         XCTAssertEqual(layout.groups.map(\.id), ["all"])
     }
+
+    func testRefinementNeverOverlapsNodeFrames() {
+        let sourceIDs = (0..<8).map { "source-\($0)" }
+        let graph = ArchitectureGraph(
+            nodes: sourceIDs.map { ArchitectureNode(id: $0, size: CGSize(width: 180, height: 72)) }
+                + [ArchitectureNode(id: "sink", size: CGSize(width: 220, height: 84))],
+            edges: sourceIDs.map { ArchitectureEdge(source: $0, destination: "sink") }
+        )
+
+        let layout = engine.layout(graph)
+
+        for (index, node) in layout.nodes.enumerated() {
+            for other in layout.nodes.dropFirst(index + 1) {
+                XCTAssertFalse(node.frame.intersects(other.frame), "\(node.id) overlaps \(other.id)")
+            }
+        }
+    }
+
+    func testMaximumNodesPerRowWrapsWideLayers() {
+        let graph = ArchitectureGraph(
+            nodes: (0..<10).map { ArchitectureNode(id: "node-\($0)", size: CGSize(width: 100, height: 50)) },
+            edges: []
+        )
+
+        let layout = ArchitectureLayoutEngine(
+            horizontalSpacing: 20,
+            verticalSpacing: 30,
+            canvasPadding: 12,
+            maximumNodesPerRow: 3
+        ).layout(graph)
+
+        let distinctRows = Set(layout.nodes.map { Int($0.frame.midY) })
+        XCTAssertEqual(distinctRows.count, 4)
+        XCTAssertLessThanOrEqual(layout.bounds.width, 3 * 100 + 2 * 20 + 2 * 12)
+    }
 }
 
 private extension CGRect {

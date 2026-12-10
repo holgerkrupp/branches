@@ -10,7 +10,6 @@ struct GitPopoverView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var launchAtStartupEnabled = LaunchAtStartup.isEnabled
     @State private var launchAtStartupErrorMessage: String?
-    @State private var visualizationMode = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,7 +30,13 @@ struct GitPopoverView: View {
             if let repository = store.selectedRepository {
                 VStack(spacing: 0) {
                     toolbar(for: repository)
-                    if visualizationMode == 0 { GitGraphView(repository: repository, store: store, subscriptionManager: subscriptionManager, commits: store.visibleCommits, workingTreeStatus: repository.workingTreeStatus) } else { ArchitectureView(repository: repository) }
+                    GitGraphView(
+                        repository: repository,
+                        store: store,
+                        subscriptionManager: subscriptionManager,
+                        commits: store.visibleCommits,
+                        workingTreeStatus: repository.workingTreeStatus
+                    )
                 }
             } else if store.isImportingRepository {
                 VStack(spacing: 12) {
@@ -117,7 +122,19 @@ struct GitPopoverView: View {
 
             Spacer(minLength: 0)
 
-            Picker("View", selection: $visualizationMode) { Text("History").tag(0); Text("Architecture").tag(1) }.pickerStyle(.segmented).frame(width: 170)
+            Text("History")
+                .font(.system(size: 13, weight: .medium))
+
+            Button {
+                openWindow(id: "architecture")
+            } label: {
+                Label("Architecture", systemImage: "square.3.layers.3d")
+                    .font(.system(size: 12.5, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .fixedSize()
+            .help("Open the architecture diagram in a resizable window")
 
             Picker("Branch", selection: Binding(
                 get: { store.selectedBranchName },
@@ -237,14 +254,6 @@ struct GitPopoverView: View {
         .padding(.horizontal, 8)
         .padding(.top, 8)
         .padding(.bottom, 3)
-    }
-
-    private func openExpandedWindow() {
-        if isExpandedLayout {
-            return
-        }
-
-        openWindow(id: "main")
     }
 
     private func openRepository() {
