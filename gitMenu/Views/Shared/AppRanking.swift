@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// How the list of apps is ordered. Revenue and downloads count since the first sale.
+/// How the sidebar is ordered. Revenue and downloads count since the first sale.
 enum AppSort: String, CaseIterable, Identifiable {
     case name = "Name"
     case releaseDate = "Release Date"
@@ -35,27 +35,6 @@ extension ReleaseStore {
         }
     }
 
-    /// Highest first for dates and numbers; names decide ties.
-    func sorted(
-        _ apps: [AppStoreApp],
-        by sort: AppSort,
-        values: [String: Double],
-        repository: (String) -> Repository?
-    ) -> [AppStoreApp] {
-        func value(_ app: AppStoreApp) -> Double {
-            switch sort {
-            case .name: return 0
-            case .releaseDate:
-                let released = appStatus(app.id, repository: repository(app.id))?.platforms.compactMap(\.releaseDate).max()
-                return released?.timeIntervalSinceReferenceDate ?? -.greatestFiniteMagnitude
-            case .revenue, .downloads: return values[app.id] ?? -.greatestFiniteMagnitude
-            }
-        }
-        return apps.sorted { first, second in
-            let a = value(first), b = value(second)
-            return a != b ? a > b : first.name.localizedStandardCompare(second.name) == .orderedAscending
-        }
-    }
 }
 
 /// The figure an app is sorted by, under its row.

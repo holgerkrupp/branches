@@ -1,27 +1,5 @@
 import SwiftUI
 
-enum SidebarTab: String, CaseIterable, Identifiable {
-    case repositories = "Repositories"
-    case apps = "Apps"
-
-    var id: String { rawValue }
-}
-
-enum SidebarFilter: String, CaseIterable, Identifiable {
-    case all = "All"
-    case unshipped = "Unshipped"
-    case linked = "Linked"
-
-    var id: String { rawValue }
-}
-
-enum RepositorySort: String, CaseIterable, Identifiable {
-    case name = "Name"
-    case releaseDate = "Release Date"
-
-    var id: String { rawValue }
-}
-
 extension AppStoreVersion {
     var symbolName: String {
         if isLive { return "checkmark.circle.fill" }
@@ -56,7 +34,16 @@ struct ReleaseStatusLines: View {
     let repository: Repository
 
     var body: some View {
-        ForEach(releases.status(for: repository)?.platforms ?? []) { platform in
+        VersionLines(platforms: releases.status(for: repository)?.platforms ?? [])
+    }
+}
+
+/// The current version of each platform.
+struct VersionLines: View {
+    let platforms: [AppStorePlatformStatus]
+
+    var body: some View {
+        ForEach(platforms) { platform in
             if let version = platform.current {
                 HStack(spacing: 4) {
                     Image(systemName: version.symbolName)

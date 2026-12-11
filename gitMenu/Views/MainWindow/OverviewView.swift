@@ -14,9 +14,9 @@ struct OverviewView: View {
     var body: some View {
         Form {
             if let mapping = releases.mapping(for: repository) {
-                AppStorePanelView(releases: releases, repository: repository, mapping: mapping) {
+                AppStorePanelView(releases: releases, repository: repository, mapping: mapping, onEdit: {
                     isEditingMapping = true
-                }
+                }, onShowReviews: { store.detailMode = .reviews })
                 AppInsightsSections(releases: releases, appID: mapping.appID)
                 UnshippedSections(releases: releases, repository: repository) { id, message, detail in
                     commitRow(id: id, message: message, detail: detail)

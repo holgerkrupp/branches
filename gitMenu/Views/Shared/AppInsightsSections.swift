@@ -14,7 +14,10 @@ struct AppInsightsSections: View {
                     LifetimeRevenueSection(releases: releases, app: app).id("lifetime-" + app.id)
                 }
                 PerformanceSection(releases: releases, app: app).id(app.id)
+                // The Mac has a view of its own for these.
+                #if os(iOS)
                 ReviewsSection(releases: releases, app: app).id("reviews-" + app.id)
+                #endif
             } else {
                 // The app list carries the SKU that sales reports refer to.
                 Section("Performance") {

@@ -33,3 +33,19 @@ final class ReleaseHistoryTests: XCTestCase {
         XCTAssertFalse(["PREPARE_FOR_SUBMISSION", "WAITING_FOR_REVIEW", "REJECTED", "PENDING_DEVELOPER_RELEASE"].contains(where: AppStoreVersion.wasReleased))
     }
 }
+
+final class ExpiredReportTests: XCTestCase {
+    private struct Expired: HTTPTransport {
+        func send(_ request: URLRequest) async throws -> (Data, Int) {
+            (Data(#"{"errors":[{"detail":"Report is no longer available."}]}"#.utf8), 410)
+        }
+    }
+
+    /// One expired report must not stop the others from loading.
+    func testAnExpiredReportCountsAsMissing() async throws {
+        let credentials = AppStoreCredentials(issuerID: "issuer", keyID: "key", privateKey: P256.Signing.PrivateKey().pemRepresentation)
+        let client = AppStoreConnectClient(credentials: credentials, transport: Expired())
+        let rows = try await client.salesReport(vendorNumber: "1", period: SalesPeriod(frequency: .monthly, date: "2025-01"))
+        XCTAssertNil(rows)
+    }
+}

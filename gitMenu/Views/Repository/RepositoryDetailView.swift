@@ -24,37 +24,12 @@ struct RepositoryDetailView: View {
 
     private var content: some View {
         VStack(spacing: 0) {
-            if store.loadingIDs.contains(repository.id) {
-                ProgressView("Fetching history…")
-                    .controlSize(.small)
-                    .padding(.top, 8)
-            }
-            HStack(spacing: 12) {
-                Picker("View", selection: Binding(get: { mode }, set: { store.detailMode = $0 })) {
-                    ForEach(RepositoryDetailMode.allCases.filter { $0 != .issues || remote != nil }) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-
-                Spacer()
-
-                switch mode {
-                case .overview, .issues:
-                    EmptyView()
-                case .history:
-                    historyControls
-                case .architecture:
-                    architectureControls
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            Divider()
-
             switch mode {
+            case .reviews:
+                if let app = reviewedApp {
+                    ReviewsPage(releases: store.releases, app: app)
+                        .id(app.id)
+                }
             case .issues:
                 if let remote {
                     IssuesView(releases: store.releases, remote: remote)
@@ -75,15 +50,63 @@ struct RepositoryDetailView: View {
                 architecture
             }
         }
+        .overlay(alignment: .top) {
+            if store.loadingIDs.contains(repository.id) {
+                ProgressView("Fetching history…")
+                    .controlSize(.small)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .glassEffect()
+                    .padding(.top, 8)
+            }
+        }
+        // In the window's toolbar, so the system keeps them clear of the content at every size.
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: Binding(get: { mode }, set: { store.detailMode = $0 })) {
+                    ForEach(RepositoryDetailMode.allCases.filter(isAvailable)) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                switch mode {
+                case .overview, .issues, .reviews:
+                    EmptyView()
+                case .history:
+                    historyControls
+                case .architecture:
+                    architectureControls
+                }
+            }
+        }
     }
 
     private var remote: RemoteRef? {
         store.releases.remoteRef(repository)
     }
 
-    /// Repositories elsewhere have no Issues tab.
+    /// The linked app, if its reviews can be read.
+    private var reviewedApp: AppStoreApp? {
+        let releases = store.releases
+        guard releases.hasAppStoreCredentials, let appID = releases.mapping(for: repository)?.appID,
+              !subscriptionManager.isAppLocked(appID, linked: releases.linkedApps) else { return nil }
+        return releases.apps.first { $0.id == appID }
+    }
+
+    /// Issues need a hosted repository, reviews an app.
+    private func isAvailable(_ mode: RepositoryDetailMode) -> Bool {
+        switch mode {
+        case .issues: return remote != nil
+        case .reviews: return reviewedApp != nil
+        case .overview, .history, .architecture: return true
+        }
+    }
+
     private var mode: RepositoryDetailMode {
-        store.detailMode == .issues && remote == nil ? .overview : store.detailMode
+        isAvailable(store.detailMode) ? store.detailMode : .overview
     }
 
     private var revision: ArchitectureRevision {

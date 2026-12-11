@@ -8,39 +8,25 @@ struct MainWindowView: View {
 
     @State private var search = ""
     @State private var filter = SidebarFilter.all
-    @AppStorage("repositorySort") private var sort = RepositorySort.name
-    @AppStorage("appSort") private var appSort = AppSort.name
-    @AppStorage("sidebarTab") private var tab = SidebarTab.repositories
+    @AppStorage("appSort") private var sort = AppSort.name
     @State private var selectedAppID: String?
     @State private var appsError: String?
     @Environment(\.openSettings) private var openSettings
 
-    private var repositories: [Repository] {
-        sorted(filteredRepositories)
+    private var items: [SidebarItem] {
+        store.releases.sidebarItems(repositories: store.visibleRepositories, apps: store.releases.apps)
     }
 
-    /// Newest release first; repositories never released follow by name.
-    private func sorted(_ repositories: [Repository]) -> [Repository] {
-        let dates = sort == .releaseDate
-            ? Dictionary(uniqueKeysWithValues: repositories.map { ($0.id, store.releases.releaseDate(for: $0)) })
-            : [:]
-        return repositories.sorted { first, second in
-            let a = dates[first.id] ?? nil, b = dates[second.id] ?? nil
-            if a != b { return (a ?? .distantPast) > (b ?? .distantPast) }
-            return first.name.localizedStandardCompare(second.name) == .orderedAscending
-        }
+    /// Sales of apps the plan does not include are not shown.
+    private var rankingValues: [String: Double] {
+        let releases = store.releases
+        let linked = releases.linkedApps
+        let unlocked = releases.apps.filter { !subscriptionManager.isAppLocked($0.id, linked: linked) }
+        return releases.rankingValues(of: unlocked, by: sort)
     }
 
-    private var filteredRepositories: [Repository] {
-        store.visibleRepositories.filter { repository in
-            let matchesSearch = search.isEmpty || repository.name.localizedCaseInsensitiveContains(search)
-                || repository.path.localizedCaseInsensitiveContains(search)
-            switch filter {
-            case .all: return matchesSearch
-            case .unshipped: return matchesSearch && store.releases.unshippedCount(for: repository) > 0
-            case .linked: return matchesSearch && store.releases.mapping(for: repository) != nil
-            }
-        }
+    private var selectedApp: AppStoreApp? {
+        store.releases.apps.first { $0.id == selectedAppID }
     }
 
     var body: some View {
@@ -48,21 +34,7 @@ struct MainWindowView: View {
             sidebar
                 .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 360)
         } detail: {
-            if tab == .apps {
-                appDetail
-            } else if let repository = store.selectedRepository {
-                RepositoryDetailView(store: store, subscriptionManager: subscriptionManager, repository: repository)
-                    .navigationTitle(repository.name)
-                    .navigationSubtitle(repository.path)
-            } else {
-                ContentUnavailableView {
-                    Label("No Repositories", systemImage: "externaldrive.badge.questionmark")
-                } description: {
-                    Text("Add a local or remote repository to get started.")
-                } actions: {
-                    Button("Open Repository…") { RepositoryActions(store: store, subscriptionManager: subscriptionManager).open() }
-                }
-            }
+            detail
         }
         .onAppear { store.repositoryViewDidAppear() }
         .onDisappear { store.repositoryViewDidDisappear() }
@@ -78,8 +50,9 @@ struct MainWindowView: View {
             SubscriptionPaywallView(subscriptionManager: subscriptionManager)
         }
         .environment(subscriptionManager)
-        .task(id: "\(tab == .apps) \(appSort.rawValue) \(store.releases.apps.count)") {
-            if tab == .apps, appSort.needsSales { await store.releases.loadLifetimeSales() }
+        .task { await loadApps() }
+        .task(id: "\(sort.rawValue) \(store.releases.apps.count)") {
+            if sort.needsSales { await store.releases.loadLifetimeSales() }
         }
         .linkReportAlert(store.releases)
         .claimsFreePlan(subscriptionManager, releases: store.releases, hosted: store.hostedKeys, isLoaded: store.hasLoadedAll && store.loadingIDs.isEmpty)
@@ -87,122 +60,125 @@ struct MainWindowView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            Picker("Show", selection: $tab) {
-                ForEach(SidebarTab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
-
-            if tab == .repositories {
-                repositoryList
-            } else {
-                appList
-            }
-
-            sidebarBar
-        }
-        .searchable(text: $search, placement: .sidebar, prompt: tab == .apps ? "Search apps" : "Search repositories")
-    }
-
-    private var repositoryList: some View {
-        VStack(spacing: 0) {
             Picker("Filter", selection: $filter) {
                 ForEach(SidebarFilter.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .controlSize(.small)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
 
-            List(selection: Binding(
-                get: { store.selectedRepository?.id },
-                set: { id in
+            sidebarRows
+
+            sidebarBar
+        }
+        .searchable(text: $search, placement: .sidebar, prompt: "Search apps and repositories")
+    }
+
+    /// A linked repository and its app are one entry, so either selects it.
+    private var selection: Binding<SidebarSelection?> {
+        Binding(
+            get: {
+                if let selectedAppID, store.linkedRepository(for: selectedAppID) == nil { return .app(selectedAppID) }
+                let repository = selectedAppID.flatMap { store.linkedRepository(for: $0) } ?? store.selectedRepository
+                return repository.map { .repository($0.id) }
+            },
+            set: { new in
+                switch new {
+                case let .app(id):
+                    selectedAppID = id
+                case let .repository(id):
+                    selectedAppID = nil
                     if let repository = store.repositories.first(where: { $0.id == id }) { store.selectRepository(repository) }
-                }
-            )) {
-                if groups.isEmpty {
-                    rows(repositories)
-                } else {
-                    groupSections
-                }
-                if filter == .all {
-                    RemoteRepositorySections(store: store, subscriptionManager: subscriptionManager, search: search)
+                case nil:
+                    break
                 }
             }
-            .overlay {
-                if repositories.isEmpty, !store.repositories.isEmpty, groups.isEmpty || isNarrowed {
-                    Text("No matching repositories").foregroundStyle(.secondary)
-                }
-            }
+        )
+    }
 
+    private var sidebarRows: some View {
+        let items = items
+        let values = rankingValues
+        let list = store.releases.sidebarList(items, search: search, filter: filter, sort: sort, values: values)
+        let isNarrowed = !search.isEmpty || filter != .all
+
+        return List(selection: selection) {
+            SidebarFolders(
+                releases: store.releases,
+                list: list,
+                isNarrowed: isNarrowed,
+                onRename: rename,
+                onDrop: { keys, groupID in move(keys, to: groupID, among: items) }
+            ) { item in
+                row(item, value: item.app.flatMap { values[$0.id] }, among: items)
+            }
+            if let appsError, store.releases.apps.isEmpty {
+                Text(appsError).font(.caption).foregroundStyle(.red).selectionDisabled()
+            }
+            if !store.releases.hasAppStoreCredentials {
+                Button("Connect App Store…", systemImage: "key") { openSettings() }
+                    .buttonStyle(.borderless)
+                    .selectionDisabled()
+            }
+            if filter == .all {
+                RemoteRepositorySections(store: store, subscriptionManager: subscriptionManager, search: search)
+            }
+        }
+        .overlay {
+            if isNarrowed, !items.isEmpty, list.isEmpty {
+                Text("No matches").foregroundStyle(.secondary)
+            }
         }
     }
 
-    // MARK: - Apps
-
-    private var apps: [AppStoreApp] {
-        let releases = store.releases
-        let matching = releases.apps.filter {
-            search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.bundleID.localizedCaseInsensitiveContains(search)
+    private func row(_ item: SidebarItem, value: Double?, among items: [SidebarItem]) -> some View {
+        SidebarItemRow(
+            releases: store.releases,
+            item: item,
+            sort: sort,
+            value: value,
+            isLoading: item.repository.map { store.loadingIDs.contains($0.id) } ?? false
+        )
+        .tag(item.id)
+        .help(item.repository?.path ?? item.app?.bundleID ?? "")
+        .itemProvider { NSItemProvider(object: item.key as NSString) }
+        .dropDestination(for: String.self) { keys, _ in
+            move(keys, to: store.releases.group(of: item)?.id, among: items)
         }
-        return releases.sorted(matching, by: appSort, values: rankingValues, repository: store.linkedRepository(for:))
-    }
-
-    /// Sales of apps the plan does not include are not shown.
-    private var rankingValues: [String: Double] {
-        let releases = store.releases
-        let linked = releases.linkedApps
-        let unlocked = releases.apps.filter { !subscriptionManager.isAppLocked($0.id, linked: linked) }
-        return releases.rankingValues(of: unlocked, by: appSort)
-    }
-
-    private var selectedApp: AppStoreApp? {
-        store.releases.apps.first { $0.id == selectedAppID }
+        .contextMenu {
+            groupMenu(item)
+            Divider()
+            if let app = item.app {
+                HideAppButton(releases: store.releases, appID: app.id)
+            }
+            if let repository = item.repository {
+                Button("Hide Repository") { store.releases.setHidden(true, for: repository) }
+                Button("Remove from List", role: .destructive) { store.removeRepository(repository) }
+            }
+        }
     }
 
     @ViewBuilder
-    private var appList: some View {
-        Group {
-            if !store.releases.hasAppStoreCredentials, store.releases.apps.isEmpty {
-                ContentUnavailableView {
-                    Label("No App Store Account", systemImage: "key")
-                } description: {
-                    Text("Add an App Store Connect key to list your apps.")
-                } actions: {
-                    Button("Open Settings") { openSettings() }
-                }
-            } else {
-                AppListView(releases: store.releases, linkedRepository: { store.linkedRepository(for: $0) }, apps: apps, sort: appSort, values: rankingValues, isSearching: !search.isEmpty, selection: $selectedAppID)
-                    .overlay {
-                        if let appsError, store.releases.apps.isEmpty {
-                            Text(appsError).foregroundStyle(.red).padding()
-                        } else if store.releases.apps.isEmpty {
-                            ProgressView("Loading apps…")
-                        }
-                    }
-            }
-        }
-        .frame(maxHeight: .infinity)
-        .task { await loadApps() }
-    }
-
-    @ViewBuilder
-    private var appDetail: some View {
-        if let app = selectedApp {
-            if let repository = store.linkedRepository(for: app.id) {
-                RepositoryDetailView(store: store, subscriptionManager: subscriptionManager, repository: repository)
-                    .navigationTitle(app.name)
-                    .navigationSubtitle(repository.path)
-                    .task(id: repository.id) { store.selectRepository(repository) }
-            } else {
-                AppDetailView(releases: store.releases, repositories: store.visibleRepositories, app: app)
-                    .id(app.id)
-            }
+    private var detail: some View {
+        if let app = selectedApp, store.linkedRepository(for: app.id) == nil {
+            AppDetailView(releases: store.releases, repositories: store.visibleRepositories, app: app)
+                .id(app.id)
+        } else if let repository = selectedApp.flatMap({ store.linkedRepository(for: $0.id) }) ?? store.selectedRepository {
+            let appID = store.releases.mapping(for: repository)?.appID
+            RepositoryDetailView(store: store, subscriptionManager: subscriptionManager, repository: repository)
+                .navigationTitle(store.releases.apps.first { $0.id == appID }?.name ?? repository.name)
+                .navigationSubtitle(repository.path)
+                // An app picked before it was linked.
+                .task(id: selectedAppID) { if selectedAppID != nil { store.selectRepository(repository) } }
         } else {
-            ContentUnavailableView("Select an App", systemImage: "app.dashed")
+            ContentUnavailableView {
+                Label("No Repositories", systemImage: "externaldrive.badge.questionmark")
+            } description: {
+                Text("Add a local or remote repository to get started.")
+            } actions: {
+                Button("Open Repository…") { RepositoryActions(store: store, subscriptionManager: subscriptionManager).open() }
+            }
         }
     }
 
@@ -231,20 +207,13 @@ struct MainWindowView: View {
                 .fixedSize()
                 .disabled(store.isImportingRepository)
                 Menu("Sort", systemImage: "arrow.up.arrow.down") {
-                    if tab == .apps {
-                        Picker("Sort Apps By", selection: $appSort) {
-                            ForEach(AppSort.allCases) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.inline)
-                    } else {
-                        Picker("Sort By", selection: $sort) {
-                            ForEach(RepositorySort.allCases) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.inline)
+                    Picker("Sort By", selection: $sort) {
+                        ForEach(AppSort.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    .pickerStyle(.inline)
                 }
                 .fixedSize()
-                .help("Sorted by \((tab == .apps ? appSort.rawValue : sort.rawValue).lowercased())")
+                .help("Sorted by \(sort.rawValue.lowercased())")
                 Spacer()
                 if store.isImportingRepository || !store.loadingIDs.isEmpty || store.releases.isSyncing || store.releases.isLinking {
                     ProgressView().controlSize(.small)
@@ -252,7 +221,7 @@ struct MainWindowView: View {
                 Button("Refresh", systemImage: "arrow.clockwise") {
                     Task {
                         await store.refreshInBackground()
-                        if tab == .apps { await loadApps() }
+                        await loadApps()
                     }
                 }
                 .labelStyle(.iconOnly)
@@ -265,108 +234,32 @@ struct MainWindowView: View {
 
     private var groups: [RepositoryGroup] { store.releases.groups }
 
-    /// A search or filter is active, so only groups with matches are worth showing.
-    private var isNarrowed: Bool { !search.isEmpty || filter != .all }
-
-    private var groupSections: some View {
-        let repositories = repositories
-        let grouped = Set(groups.flatMap(\.members))
-        let others = repositories.filter { !grouped.contains($0.stableKey) }
-
-        return Group {
-            ForEach(groups) { group in
-                let members = repositories.filter { group.members.contains($0.stableKey) }
-                if !members.isEmpty || !isNarrowed {
-                    Section(isExpanded: Binding(
-                        get: { isNarrowed || !group.isCollapsed },
-                        set: { expanded in update(group.id) { $0.isCollapsed = !expanded } }
-                    )) {
-                        rows(members)
-                        if members.isEmpty {
-                            Text("Drag repositories here")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                                .dropDestination(for: String.self) { keys, _ in move(keys, to: group.id) }
-                        }
-                    } header: {
-                        header(group)
-                    }
-                }
-            }
-            if !others.isEmpty || !isNarrowed {
-                Section {
-                    rows(others)
-                } header: {
-                    Text("Other")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .dropDestination(for: String.self) { keys, _ in move(keys, to: nil) }
-                }
-            }
-        }
-    }
-
-    private func header(_ group: RepositoryGroup) -> some View {
-        Text(group.name)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .dropDestination(for: String.self) { keys, _ in move(keys, to: group.id) }
-            .contextMenu {
-                Button("Rename Group…") { rename(group) }
-                Button("Move Up") { store.releases.groups.shift(group.id, by: -1) }
-                    .disabled(group.id == groups.first?.id)
-                Button("Move Down") { store.releases.groups.shift(group.id, by: 1) }
-                    .disabled(group.id == groups.last?.id)
-                Divider()
-                // Only the folder goes; its repositories stay in the list.
-                Button("Delete Group", role: .destructive) {
-                    store.releases.groups.removeAll { $0.id == group.id }
-                }
-            }
-    }
-
-    private func rows(_ repositories: [Repository]) -> some View {
-        ForEach(repositories) { repository in
-            row(repository)
-                .tag(repository.id)
-                .itemProvider { NSItemProvider(object: repository.stableKey as NSString) }
-                .dropDestination(for: String.self) { keys, _ in
-                    move(keys, to: groups.group(of: repository.stableKey)?.id)
-                }
-                .contextMenu {
-                    groupMenu(repository)
-                    Divider()
-                    Button("Hide Repository") { store.releases.setHidden(true, for: repository) }
-                    Button("Remove from List", role: .destructive) { store.removeRepository(repository) }
-                }
-        }
-    }
-
     @ViewBuilder
-    private func groupMenu(_ repository: Repository) -> some View {
-        let current = groups.group(of: repository.stableKey)
+    private func groupMenu(_ item: SidebarItem) -> some View {
+        let current = store.releases.group(of: item)
         Menu("Move to Group") {
             ForEach(groups) { group in
-                Button(group.name) { store.releases.groups.move(repository.stableKey, to: group.id) }
+                Button(group.name) { store.releases.move(item, to: group.id) }
                     .disabled(group.id == current?.id)
             }
             if !groups.isEmpty { Divider() }
-            Button("New Group…") { createGroup(with: repository) }
+            Button("New Group…") { createGroup(with: item) }
         }
         if let current {
             Button("Remove from “\(current.name)”") {
-                store.releases.groups.move(repository.stableKey, to: nil)
+                store.releases.move(item, to: nil)
             }
         }
     }
 
-    /// Dropped text is only accepted if it names a listed repository.
-    private func move(_ keys: [String], to groupID: RepositoryGroup.ID?) {
-        for key in keys where store.repositories.contains(where: { $0.stableKey == key }) {
-            store.releases.groups.move(key, to: groupID)
+    /// Dropped text is only accepted if it names a listed entry.
+    private func move(_ keys: [String], to groupID: RepositoryGroup.ID?, among items: [SidebarItem]) {
+        for item in items where keys.contains(item.key) {
+            store.releases.move(item, to: groupID)
         }
     }
 
-    private func createGroup(with repository: Repository? = nil) {
+    private func createGroup(with item: SidebarItem? = nil) {
         guard let name = TextInputPrompt.request(
             title: "New Group",
             message: "Enter a name for the group.",
@@ -375,8 +268,8 @@ struct MainWindowView: View {
         ) else { return }
         let group = RepositoryGroup(name: name)
         store.releases.groups.append(group)
-        if let repository {
-            store.releases.groups.move(repository.stableKey, to: group.id)
+        if let item {
+            store.releases.move(item, to: group.id)
         }
     }
 
@@ -388,38 +281,9 @@ struct MainWindowView: View {
             defaultValue: group.name,
             actionTitle: "Rename"
         ) else { return }
-        update(group.id) { $0.name = name }
-    }
-
-    private func update(_ id: RepositoryGroup.ID, _ change: (inout RepositoryGroup) -> Void) {
-        guard let index = groups.firstIndex(where: { $0.id == id }) else { return }
-        change(&store.releases.groups[index])
-    }
-
-    private func row(_ repository: Repository) -> some View {
-        HStack(spacing: 8) {
-            RepositoryIconView(repository: repository, size: 28, storeURL: store.releases.storeIcon(for: repository)) {
-                Image(systemName: repository.source.isRemote ? "network" : "folder")
-                    .foregroundStyle(.secondary)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(repository.name).lineLimit(1)
-                    if store.loadingIDs.contains(repository.id) {
-                        ProgressView().controlSize(.mini).accessibilityLabel("Fetching history")
-                    }
-                }
-                if sort == .releaseDate, let released = store.releases.releaseDate(for: repository) {
-                    Text("Released \(released.formatted(date: .abbreviated, time: .omitted))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                ReleaseStatusLines(releases: store.releases, repository: repository)
-            }
-            Spacer(minLength: 4)
-            ReleaseBadge(releases: store.releases, repository: repository)
+        if let index = groups.firstIndex(where: { $0.id == group.id }) {
+            store.releases.groups[index].name = name
         }
-        .help(repository.path)
     }
 }
 #endif

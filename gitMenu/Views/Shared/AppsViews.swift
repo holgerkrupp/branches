@@ -32,46 +32,6 @@ struct AppIconView: View {
 }
 
 /// Every app of the App Store Connect account, linked to a repository or not.
-struct AppListView: View {
-    let releases: ReleaseStore
-    let linkedRepository: (String) -> Repository?
-    let apps: [AppStoreApp]
-    var sort = AppSort.name
-    var values: [String: Double] = [:]
-    var isSearching = false
-    @Binding var selection: String?
-
-    var body: some View {
-        List(selection: $selection) {
-            AppFolders(releases: releases, apps: apps, isSearching: isSearching) { app in
-                let repository = linkedRepository(app.id)
-                HStack(spacing: 8) {
-                    AppIconView(url: releases.appIcons[app.id], repository: repository, size: 28)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(app.name).lineLimit(1)
-                        Text(repository?.name ?? "Not linked")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        AppRankingCaption(sort: sort, value: values[app.id])
-                        if releases.isRemovedFromSale(app.id) { RemovedFromSaleLabel() }
-                        ForEach(releases.isRemovedFromSale(app.id) ? [] : releases.appStatus(app.id, repository: repository)?.platforms ?? []) { platform in
-                            if let version = platform.current {
-                                Text("\(platform.platform.title) \(version.versionString) · \(version.stateTitle)")
-                                    .font(.caption)
-                                    .foregroundStyle(version.tint)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                }
-                .tag(app.id)
-                .help(app.bundleID)
-                .contextMenu { HideAppButton(releases: releases, appID: app.id) }
-            }
-        }
-    }
-}
-
 struct RemovedFromSaleLabel: View {
     var body: some View {
         Label("Removed from Sale", systemImage: "cart.badge.minus")
@@ -100,6 +60,7 @@ struct AppDetailView: View {
 
     @Environment(\.openURL) private var openURL
     @Environment(SubscriptionManager.self) private var subscriptionManager
+    @State private var showsReviews = false
 
     private var linkable: [Repository] {
         repositories
@@ -107,15 +68,50 @@ struct AppDetailView: View {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    private var isLocked: Bool {
+        subscriptionManager.isAppLocked(app.id, linked: releases.linkedApps)
+    }
+
     var body: some View {
+        Group {
+            #if os(macOS)
+            if showsReviews, !isLocked {
+                ReviewsPage(releases: releases, app: app)
+            } else {
+                overview
+            }
+            #else
+            overview
+            #endif
+        }
+        #if os(macOS)
+        .toolbar {
+            if !isLocked, releases.hasAppStoreCredentials {
+                ToolbarItem(placement: .principal) {
+                    Picker("View", selection: $showsReviews) {
+                        Text(RepositoryDetailMode.overview.rawValue).tag(false)
+                        Text(RepositoryDetailMode.reviews.rawValue).tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+            }
+        }
+        #endif
+        .navigationTitle(app.name)
+        .task(id: isLocked) {
+            if !isLocked { await releases.loadStatus(ofApp: app) }
+        }
+    }
+
+    private var overview: some View {
         let status = releases.appStatus(app.id, repository: nil)
         let linked = releases.linkedApps
-        let isLocked = subscriptionManager.isAppLocked(app.id, linked: linked)
         // Free users may link their app when no other link exists.
         let canLink = subscriptionManager.isUnlimited
             || linked.isEmpty && (subscriptionManager.freeAppID ?? app.id) == app.id
 
-        Form {
+        return Form {
             Section {
                 HStack(spacing: 12) {
                     AppIconView(url: releases.appIcons[app.id], repository: nil, size: 56)
@@ -125,6 +121,11 @@ struct AppDetailView: View {
                         if releases.isRemovedFromSale(app.id) { RemovedFromSaleLabel() }
                     }
                 }
+                #if os(macOS)
+                if !isLocked, releases.hasAppStoreCredentials {
+                    RatingLine(releases: releases, appID: app.id) { showsReviews = true }
+                }
+                #endif
                 AdaptiveStack {
                     Menu("Link to Repository") {
                         ForEach(linkable) { repository in
@@ -168,9 +169,5 @@ struct AppDetailView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle(app.name)
-        .task(id: isLocked) {
-            if !isLocked { await releases.loadStatus(ofApp: app) }
-        }
     }
 }

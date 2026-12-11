@@ -17,15 +17,7 @@ struct ReviewsSection: View {
         Section("Ratings & Reviews") {
             VStack(alignment: .leading, spacing: 6) {
                 if let rating = insights.ratings[app.id] {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(rating.average.formatted(.number.precision(.fractionLength(1))))
-                            .font(.title.weight(.semibold))
-                        StarsView(rating: Int(rating.average.rounded()))
-                        Text("\(rating.count) ratings, \(Locale.current.localizedString(forRegionCode: rating.country.uppercased()) ?? rating.country) store")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
+                    RatingSummary(rating: rating)
                 }
                 if let error = insights.reviewErrors[app.id] {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
@@ -53,6 +45,91 @@ struct ReviewsSection: View {
             ForEach((reviews ?? []).prefix(3)) { review in
                 ReviewRow(review: review) { replying = review }
             }
+        }
+    }
+}
+
+private struct RatingSummary: View {
+    let rating: StoreRating
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(rating.average.formatted(.number.precision(.fractionLength(1))))
+                .font(.title2.weight(.semibold))
+            StarsView(rating: Int(rating.average.rounded()))
+            Text("\(rating.count) ratings, \(Locale.current.localizedString(forRegionCode: rating.country.uppercased()) ?? rating.country) store")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The stars for an overview, with the way to the reviews behind them.
+struct RatingLine: View {
+    let releases: ReleaseStore
+    let appID: String
+    let onShowReviews: () -> Void
+
+    var body: some View {
+        let insights = releases.insights
+        let unanswered = insights.reviews[appID]?.filter { $0.response == nil }.count ?? 0
+
+        HStack {
+            if let rating = insights.ratings[appID] {
+                RatingSummary(rating: rating)
+            } else {
+                Text(insights.reviews[appID] == nil && insights.reviewErrors[appID] == nil ? "Loading rating…" : "No rating yet")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button(unanswered == 0 ? "Show Reviews" : "\(unanswered) Unanswered", action: onShowReviews)
+        }
+        .task(id: appID) { await insights.loadReviews(appID) }
+    }
+}
+
+/// Every review of one app, as a view of its own.
+struct ReviewsPage: View {
+    let releases: ReleaseStore
+    let app: AppStoreApp
+
+    @State private var filter = ReviewFilter.all
+    @State private var replying: CustomerReview?
+
+    private var insights: InsightsStore { releases.insights }
+
+    var body: some View {
+        let loaded = insights.reviews[app.id]
+        let reviews = (loaded ?? []).filter { filter == .all || $0.response == nil }
+
+        Form {
+            Section {
+                if let rating = insights.ratings[app.id] {
+                    RatingSummary(rating: rating)
+                }
+                Picker("Show", selection: $filter) {
+                    ForEach(ReviewFilter.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
+            Section {
+                if let error = insights.reviewErrors[app.id] {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                } else if loaded == nil {
+                    Text("Loading reviews…").foregroundStyle(.secondary)
+                } else if reviews.isEmpty {
+                    Text(filter == .all ? "No written reviews yet." : "Every review has a reply.").foregroundStyle(.secondary)
+                }
+                ForEach(reviews) { review in
+                    ReviewRow(review: review) { replying = review }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .task(id: app.id) { await insights.loadReviews(app.id) }
+        .sheet(item: $replying) { review in
+            ReplyView(releases: releases, appID: app.id, review: review)
         }
     }
 }
