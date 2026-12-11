@@ -81,12 +81,22 @@ final class SubscriptionManager {
 
     private var isTrialActive: Bool { trialExpiresAt.map { $0 > Date() } ?? false }
 
+    /// Set by the "gitMenu Unlocked" scheme, never by the one used for the App Store.
+    #if UNLOCKED
+    private static let isUnlockedBuild = true
+    #else
+    private static let isUnlockedBuild = false
+    #endif
+
     /// No limits apply.
     var isUnlimited: Bool {
-        hasActiveSubscription || boughtOneTimeVersion || isTrialActive
+        Self.isUnlockedBuild || hasActiveSubscription || boughtOneTimeVersion || isTrialActive
     }
 
     var accessDescription: String {
+        if Self.isUnlockedBuild {
+            return "This is an unlocked build. No subscription is needed."
+        }
         if boughtOneTimeVersion {
             return "You bought Branches before it had a subscription. Everything is unlocked."
         }
