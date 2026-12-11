@@ -12,31 +12,24 @@ struct MobileSettingsView: View {
         @Bindable var releases = model.releases
 
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    GitHubAccountSettingsView(releases: releases) { await model.refresh() }
-                    AppStoreConnectSettingsView(releases: releases) { await model.refresh() }
+            Form {
+                GitHubAccountSettingsView(releases: releases) { await model.refresh() }
+                AppStoreConnectSettingsView(releases: releases) { await model.refresh() }
 
-                    GroupBox("Repositories") {
-                        VStack {
-                            Toggle("Hide forks", isOn: $releases.hidesForks)
-                            Toggle("Hide archived", isOn: $releases.hidesArchived)
-                        }
-                    }
-                    GroupBox("iCloud") {
-                        Text(iCloudStatus).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    GroupBox("Remote Git Pro") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(subscriptionManager.accessDescription)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Button("Restore Purchases") { Task { await subscriptionManager.restorePurchases() } }
-                            Button("Manage Subscription") { subscriptionManager.openManageSubscriptions() }
-                        }
-                    }
+                Section("Repositories") {
+                    Toggle("Hide Forks", isOn: $releases.hidesForks)
+                    Toggle("Hide Archived", isOn: $releases.hidesArchived)
                 }
-                .padding()
+                Section("iCloud") {
+                    Text(iCloudStatus).foregroundStyle(.secondary)
+                }
+                Section("Remote Git Pro") {
+                    Text(subscriptionManager.accessDescription)
+                    Button("Restore Purchases") { Task { await subscriptionManager.restorePurchases() } }
+                    Button("Manage Subscription") { subscriptionManager.openManageSubscriptions() }
+                }
             }
+            .formStyle(.grouped)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

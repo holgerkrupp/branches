@@ -17,8 +17,11 @@ nonisolated public struct AppStoreApp: Codable, Hashable, Sendable, Identifiable
     public let id: String
     public let name: String
     public let bundleID: String
+    /// Sales reports name an in-app purchase's app by this.
+    public var sku: String?
 
-    public init(id: String, name: String, bundleID: String) {
+    public init(id: String, name: String, bundleID: String, sku: String? = nil) {
+        self.sku = sku
         self.id = id
         self.name = name
         self.bundleID = bundleID

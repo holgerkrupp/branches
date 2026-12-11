@@ -46,6 +46,9 @@ final class ReleaseStore {
     /// Repositories added on any of the user's Macs.
     private(set) var libraryEntries: [LibraryEntry] = []
 
+    /// Sales, ratings and reviews.
+    let insights: InsightsStore
+
     @ObservationIgnored private let secrets: any SecretStore
     @ObservationIgnored private let transport: any HTTPTransport
     @ObservationIgnored private let fileURL: URL
@@ -62,6 +65,7 @@ final class ReleaseStore {
         self.secrets = secrets
         self.transport = transport
         self.fileURL = fileURL
+        insights = InsightsStore(directory: fileURL.deletingLastPathComponent(), transport: transport)
         let saved = try? Data(contentsOf: fileURL)
         let decoded = saved.flatMap { try? JSONDecoder().decode(State.self, from: $0) }
         // Never overwrite a file this version cannot read.
@@ -75,6 +79,7 @@ final class ReleaseStore {
         if let credentials = Self.credentials(in: secrets) {
             appStoreKey = (credentials.issuerID, credentials.keyID)
         }
+        insights.client = { [weak self] in self?.appStoreClient }
     }
 
     // MARK: - Library
@@ -334,6 +339,7 @@ final class ReleaseStore {
     }
 
     private func clearApps() {
+        insights.reset()
         state.apps = nil
         state.appIcons = nil
         unlinkedStatuses = [:]

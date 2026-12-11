@@ -62,9 +62,9 @@ nonisolated public enum AppStoreConnectToken {
     }
 }
 
-/// Read-only App Store Connect client.
+/// App Store Connect client. Only review replies write anything.
 nonisolated public struct AppStoreConnectClient: Sendable {
-    private static let host = "api.appstoreconnect.apple.com"
+    static let host = "api.appstoreconnect.apple.com"
 
     private let credentials: AppStoreCredentials
     private let transport: any HTTPTransport
@@ -80,12 +80,12 @@ nonisolated public struct AppStoreConnectClient: Sendable {
     }
 
     public func apps() async throws -> [AppStoreApp] {
-        var next: URL? = url("/v1/apps", ["limit": "200", "fields[apps]": "name,bundleId", "sort": "name"])
+        var next: URL? = url("/v1/apps", ["limit": "200", "fields[apps]": "name,bundleId,sku", "sort": "name"])
         var apps: [AppStoreApp] = []
         while let current = next, apps.count < 1_000 {
             let page = try await page(current)
             apps += page.data.map {
-                AppStoreApp(id: $0.id, name: $0.attributes?.name ?? $0.id, bundleID: $0.attributes?.bundleId ?? "")
+                AppStoreApp(id: $0.id, name: $0.attributes?.name ?? $0.id, bundleID: $0.attributes?.bundleId ?? "", sku: $0.attributes?.sku)
             }
             next = page.links?.next.flatMap(URL.init(string:))
         }
@@ -187,6 +187,7 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         struct Attributes: Decodable {
             let name: String?
             let bundleId: String?
+            let sku: String?
             let versionString: String?
             let appVersionState: String?
             let appStoreState: String?
@@ -214,7 +215,7 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         let errors: [Item]
     }
 
-    private func url(_ path: String, _ query: [String: String]) -> URL {
+    func url(_ path: String, _ query: [String: String]) -> URL {
         var components = URLComponents()
         components.scheme = "https"
         components.host = Self.host
@@ -223,19 +224,37 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         return components.url!
     }
 
-    private func page(_ url: URL) async throws -> Page {
+    /// An authenticated request to App Store Connect.
+    func data(
+        _ url: URL,
+        method: String = "GET",
+        body: Data? = nil,
+        accept: String? = nil,
+        accepted: Set<Int> = [200]
+    ) async throws -> Data {
         // The token must never follow a pagination link elsewhere.
         guard url.scheme == "https", url.host() == Self.host else { throw AppStoreConnectError.invalidResponse }
         var request = URLRequest(url: url)
+        request.httpMethod = method
         request.setValue("Bearer \(try AppStoreConnectToken.make(credentials))", forHTTPHeaderField: "Authorization")
+        if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         let (data, status) = try await transport.send(request)
 
-        guard status == 200 else {
+        guard accepted.contains(status) else {
             if status == 401 { throw AppStoreConnectError.unauthorized }
             let first = (try? JSONDecoder().decode(Failure.self, from: data))?.errors.first
             throw AppStoreConnectError.server(status: status, message: first?.detail ?? first?.title ?? "Request failed")
         }
-        guard let page = try? JSONDecoder().decode(Page.self, from: data) else {
+        return data
+    }
+
+    private func page(_ url: URL) async throws -> Page {
+        let response = try await data(url)
+        guard let page = try? JSONDecoder().decode(Page.self, from: response) else {
             throw AppStoreConnectError.invalidResponse
         }
         return page

@@ -13,35 +13,36 @@ struct GeneralSettingsView: View {
     @State private var cloudStatus = ""
 
     var body: some View {
-        Form {
-            Section {
-                Picker("Refresh in Background", selection: $refreshInterval) {
-                    ForEach(AppPreferences.refreshIntervals, id: \.self) { minutes in
-                        Text(title(minutes)).tag(minutes)
-                    }
-                }
-                Toggle("Launch at Login", isOn: Binding(get: { launchesAtLogin }, set: setLaunchAtLogin))
-                Toggle("Show Dock Icon While a Window Is Open", isOn: $showsDockIcon)
-                Toggle("Notify When an App’s Status Changes", isOn: Binding(get: { notifies }, set: setNotifications))
-                if let message {
-                    Text(message).font(.callout).foregroundStyle(.secondary)
+        Section {
+            Picker("Refresh in Background", selection: $refreshInterval) {
+                ForEach(AppPreferences.refreshIntervals, id: \.self) { minutes in
+                    Text(title(minutes)).tag(minutes)
                 }
             }
-            Section("iCloud") {
-                Text(cloudStatus).foregroundStyle(.secondary)
-                Text("Folders stay on each Mac, and access tokens and keys stay in the Keychain.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            .task { cloudStatus = await CloudLibrary.statusDescription() }
-            Section {
-                ArchitectureSettingsView()
+            Toggle("Launch at Login", isOn: Binding(get: { launchesAtLogin }, set: setLaunchAtLogin))
+            Toggle("Show Dock Icon While a Window Is Open", isOn: $showsDockIcon)
+            Toggle("Notify When an App’s Status Changes", isOn: Binding(get: { notifies }, set: setNotifications))
+            if let message {
+                Text(message).font(.callout).foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
         .onChange(of: refreshInterval) { store.startBackgroundRefresh() }
         .onChange(of: showsDockIcon) { ActivationPolicy.apply() }
         .onAppear { launchesAtLogin = LaunchAtStartup.isEnabled }
+
+        Section {
+            Text(cloudStatus)
+                .foregroundStyle(.secondary)
+                .task { cloudStatus = await CloudLibrary.statusDescription() }
+        } header: {
+            Text("iCloud")
+        } footer: {
+            Text("Folders stay on each Mac, and access tokens and keys stay in the Keychain.")
+        }
+
+        Section("Architecture") {
+            ArchitectureSettingsView()
+        }
     }
 
     private func title(_ minutes: Int) -> String {

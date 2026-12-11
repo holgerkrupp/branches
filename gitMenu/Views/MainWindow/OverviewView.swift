@@ -17,6 +17,7 @@ struct OverviewView: View {
                 AppStorePanelView(releases: releases, repository: repository, mapping: mapping) {
                     isEditingMapping = true
                 }
+                AppInsightsSections(releases: releases, appID: mapping.appID)
                 UnshippedSections(releases: releases, repository: repository) { id, message, detail in
                     commitRow(id: id, message: message, detail: detail)
                 }

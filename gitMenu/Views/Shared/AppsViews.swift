@@ -111,6 +111,8 @@ struct AppDetailView: View {
                 }
             }
 
+            AppInsightsSections(releases: releases, appID: app.id)
+
             if let error = releases.errors[app.id] {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
             } else if status == nil {

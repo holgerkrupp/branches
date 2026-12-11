@@ -2,229 +2,180 @@
 import StoreKit
 import SwiftUI
 
+/// A sidebar of panes next to a grouped form, as in System Settings.
 struct SettingsView: View {
     let store: GitMenuStore
     @Bindable var credentialsStore: HostCredentialsStore
     @Bindable var subscriptionManager: SubscriptionManager
 
+    @AppStorage("settings.selectedPane") private var paneName = SettingsPane.github.rawValue
+
+    private var pane: SettingsPane { SettingsPane(rawValue: paneName) ?? .github }
+
     var body: some View {
-        TabView {
-            Tab("Accounts", systemImage: "person.crop.circle") {
-                accounts
+        NavigationSplitView {
+            List(SettingsPane.allCases, selection: Binding(get: { pane }, set: { paneName = $0.rawValue })) { item in
+                NavigationLink(value: item) {
+                    Label {
+                        Text(item.title)
+                    } icon: {
+                        SettingsPaneIcon(pane: item)
+                    }
+                }
             }
-            Tab("Repositories", systemImage: "folder") {
-                RepositorySettingsView(store: store, subscriptionManager: subscriptionManager)
+            .navigationSplitViewColumnWidth(min: 215, ideal: 220, max: 260)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            Form {
+                switch pane {
+                case .github:
+                    GitHubAccountSettingsView(releases: store.releases) {
+                        await store.releases.refreshGitHub(store.repositories)
+                    }
+                case .appStore:
+                    AppStoreConnectSettingsView(releases: store.releases) {
+                        await store.releases.synchronize(store.visibleRepositories)
+                    }
+                case .hosts:
+                    hosts
+                case .repositories:
+                    RepositorySettingsView(store: store, subscriptionManager: subscriptionManager)
+                case .pro:
+                    subscription
+                case .general:
+                    GeneralSettingsView(store: store)
+                }
             }
-            Tab("General", systemImage: "gearshape") {
-                GeneralSettingsView(store: store)
-            }
+            .formStyle(.grouped)
+            .navigationTitle(pane.title)
         }
-        .frame(width: 660, height: 600)
+        .frame(width: 780, height: 580)
         .task {
             subscriptionManager.start()
         }
     }
 
-    private var accounts: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                GitHubAccountSettingsView(releases: store.releases) {
-                    await store.releases.refreshGitHub(store.repositories)
-                }
-                AppStoreConnectSettingsView(releases: store.releases) {
-                    await store.releases.synchronize(store.visibleRepositories)
-                }
-                Divider()
-                header
-                subscriptionCard
-
-                // GitHub has its own validated connection above.
-                ForEach($credentialsStore.accounts) { $account in
-                    if account.kind != .github {
-                        accountCard(account: $account)
-                    }
-                }
-
-                Button(action: credentialsStore.addCustomHost) {
-                    Label("Add Custom Host", systemImage: "plus.circle")
-                        .font(.system(size: 13.5, weight: .semibold))
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 4)
+    @ViewBuilder
+    private var hosts: some View {
+        // GitHub has its own validated connection.
+        ForEach($credentialsStore.accounts) { $account in
+            if account.kind != .github {
+                accountCard(account: $account)
             }
-            .padding(20)
+        }
+        Section {
+            Button("Add Custom Host", systemImage: "plus.circle", action: credentialsStore.addCustomHost)
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Remote Git")
-                .font(.system(size: 22, weight: .semibold))
-
-            Text("Local repositories stay free. Remote browsing, clone, pull, and push use a subscription with a free trial.")
-                .font(.system(size: 13.5))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: 520, alignment: .leading)
-        }
-    }
-
-    private var subscriptionCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "lock.shield")
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Remote Git Pro")
-                        .font(.system(size: 15, weight: .semibold))
-
-                    Text(subscriptionManager.accessDescription)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(subscriptionManager.canUseRemoteFeatures ? .green : .secondary)
-                }
-
-                Spacer()
+    private var subscription: some View {
+        Section {
+            LabeledContent("Status") {
+                Text(subscriptionManager.accessDescription)
+                    .foregroundStyle(subscriptionManager.canUseRemoteFeatures ? .green : .secondary)
             }
-
-            HStack(spacing: 12) {
+            HStack {
                 if !subscriptionManager.hasStartedTrial {
                     Button("Start Free Trial") {
                         subscriptionManager.startTrial()
                     }
                     .buttonStyle(.borderedProminent)
                 }
-
                 if let product = subscriptionManager.products.first {
                     Button("Subscribe for \(product.displayPrice)") {
-                        Task {
-                            await subscriptionManager.purchase(product)
-                        }
+                        Task { await subscriptionManager.purchase(product) }
                     }
-                    .buttonStyle(.bordered)
                     .disabled(subscriptionManager.isProcessingPurchase)
                 }
-
-                Button("Restore Purchases") {
-                    Task {
-                        await subscriptionManager.restorePurchases()
-                    }
-                }
-                .buttonStyle(.plain)
-
-                Button("Manage") {
-                    subscriptionManager.openManageSubscriptions()
-                }
-                .buttonStyle(.plain)
-            }
-
-            if let message = subscriptionManager.purchaseErrorMessage, !message.isEmpty {
-                Text(message)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.red)
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                )
-        )
-    }
-
-    @ViewBuilder
-    private func accountCard(account: Binding<GitHostAccount>) -> some View {
-        let isCustom = account.wrappedValue.kind == .custom
-
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: account.wrappedValue.kind.symbolName)
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(account.wrappedValue.displayTitle)
-                        .font(.system(size: 15, weight: .semibold))
-
-                    Text(account.wrappedValue.statusText)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(account.wrappedValue.isEnabled && !account.wrappedValue.token.isEmpty ? .green : .secondary)
-                }
-
                 Spacer()
+                Button("Restore Purchases") {
+                    Task { await subscriptionManager.restorePurchases() }
+                }
+                Button("Manage") { subscriptionManager.openManageSubscriptions() }
+            }
+            if let message = subscriptionManager.purchaseErrorMessage, !message.isEmpty {
+                Text(message).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Remote Git Pro")
+        } footer: {
+            Text("Local repositories stay free. Remote browsing, clone, pull and push use a subscription with a free trial.")
+        }
+    }
 
-                Toggle("Enabled", isOn: account.isEnabled)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
+    private func accountCard(account: Binding<GitHostAccount>) -> some View {
+        let value = account.wrappedValue
+        let isCustom = value.kind == .custom
 
-                if isCustom {
-                    Button(role: .destructive) {
-                        credentialsStore.remove(account.wrappedValue.id)
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 13, weight: .semibold))
-                    }
-                    .buttonStyle(.plain)
+        return Section {
+            Toggle("Enabled", isOn: account.isEnabled)
+            TextField("Host URL", text: account.hostURL, prompt: Text(isCustom ? "https://git.example.com" : value.kind.defaultURL))
+            TextField("Username", text: account.username, prompt: Text("Optional"))
+            SecureField("Access Token", text: account.token)
+            TextField("Notes", text: account.note, prompt: Text("Optional"))
+            if isCustom {
+                Button("Remove Host", systemImage: "trash", role: .destructive) {
+                    credentialsStore.remove(value.id)
                 }
             }
-
-            VStack(alignment: .leading, spacing: 10) {
-                settingsField("Host URL", text: account.hostURL, placeholder: isCustom ? "https://git.example.com" : account.wrappedValue.kind.defaultURL)
-                settingsField("Username", text: account.username, placeholder: "Optional account name")
-                secureSettingsField("Access Token", text: account.token, placeholder: "Paste a personal access token")
-                settingsField("Notes", text: account.note, placeholder: "Optional notes for this host")
-            }
-
-            if !account.wrappedValue.note.isEmpty {
-                Text(account.wrappedValue.note)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-            }
+        } header: {
+            Label(value.displayTitle, systemImage: value.kind.symbolName)
+        } footer: {
+            Text(value.statusText)
         }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                )
-        )
     }
+}
 
-    private func settingsField(
-        _ title: String,
-        text: Binding<String>,
-        placeholder: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.secondary)
+private enum SettingsPane: String, CaseIterable, Identifiable {
+    case github, appStore, hosts, repositories, pro, general
 
-            TextField(placeholder, text: text)
-                .textFieldStyle(.roundedBorder)
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .github: "GitHub"
+        case .appStore: "App Store Connect"
+        case .hosts: "Other Git Hosts"
+        case .repositories: "Repositories"
+        case .pro: "Remote Git Pro"
+        case .general: "General"
         }
     }
 
-    private func secureSettingsField(
-        _ title: String,
-        text: Binding<String>,
-        placeholder: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.secondary)
-
-            SecureField(placeholder, text: text)
-                .textFieldStyle(.roundedBorder)
+    var symbol: String {
+        switch self {
+        case .github: "person.crop.circle"
+        case .appStore: "app.badge"
+        case .hosts: "network"
+        case .repositories: "folder"
+        case .pro: "sparkles"
+        case .general: "gearshape"
         }
+    }
+
+    var tint: Color {
+        switch self {
+        case .github: .indigo
+        case .appStore: .blue
+        case .hosts: .teal
+        case .repositories: .orange
+        case .pro: .purple
+        case .general: .gray
+        }
+    }
+}
+
+/// The tinted rounded square System Settings uses for sidebar rows.
+private struct SettingsPaneIcon: View {
+    let pane: SettingsPane
+
+    var body: some View {
+        Image(systemName: pane.symbol)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 20, height: 20)
+            .background(pane.tint.gradient, in: .rect(cornerRadius: 5))
+            .accessibilityHidden(true)
     }
 }
 

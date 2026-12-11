@@ -50,6 +50,7 @@ struct MobileRepositoryView: View {
         Form {
             if let mapping = releases.mapping(for: repository) {
                 AppStorePanelView(releases: releases, repository: repository, mapping: mapping) { isEditingMapping = true }
+                AppInsightsSections(releases: releases, appID: mapping.appID)
             } else {
                 Section("App Store") {
                     Button("Link App Store App…") { isEditingMapping = true }

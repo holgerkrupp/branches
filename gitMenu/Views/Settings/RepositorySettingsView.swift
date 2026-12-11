@@ -22,52 +22,47 @@ struct RepositorySettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                TextField("Search repositories", text: $search)
-                    .textFieldStyle(.roundedBorder)
-                Toggle("Hide Forks", isOn: Binding(get: { releases.hidesForks }, set: { releases.hidesForks = $0 }))
-                Toggle("Hide Archived", isOn: Binding(get: { releases.hidesArchived }, set: { releases.hidesArchived = $0 }))
-                Button("Refresh") {
-                    Task { await releases.refreshGitHub(store.repositories) }
-                }
+        Section {
+            TextField("Search", text: $search, prompt: Text("Repository name"))
+            Toggle("Hide Forks", isOn: Binding(get: { releases.hidesForks }, set: { releases.hidesForks = $0 }))
+            Toggle("Hide Archived", isOn: Binding(get: { releases.hidesArchived }, set: { releases.hidesArchived = $0 }))
+            Button("Refresh from GitHub", systemImage: "arrow.clockwise") {
+                Task { await releases.refreshGitHub(store.repositories) }
             }
+            .disabled(releases.githubLogin == nil)
+        } footer: {
             if releases.githubLogin == nil {
-                Text("Sign in to GitHub under Accounts to detect forks and archived repositories.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                Text("Sign in under GitHub to detect forks and archived repositories.")
             }
+        }
+        .sheet(item: $mapped) { repository in
+            AppStoreMappingSheet(releases: store.releases, repository: repository)
+        }
 
-            List {
-                Section("Added") {
-                    ForEach(store.repositories.filter { matches($0.name) || matches($0.path) }) { repository in
-                        row(repository)
-                    }
-                }
-                if !otherRepositories.isEmpty {
-                    Section("On GitHub") {
-                        ForEach(otherRepositories) { remote in
-                            HStack {
-                                Text(remote.fullName)
-                                tags(remote)
-                                Spacer()
-                                Button("Add") { store.addRemoteRepository(from: remote.cloneURL) }
-                                    .disabled(!subscriptionManager.canUseRemoteFeatures || store.isImportingRepository)
-                                    .help(subscriptionManager.canUseRemoteFeatures
-                                          ? "Browse this repository"
-                                          : "Remote browsing needs Remote Git Pro (see Accounts)")
-                            }
-                        }
-                    }
-                }
+        Section("Added") {
+            ForEach(store.repositories.filter { matches($0.name) || matches($0.path) }) { repository in
+                row(repository)
             }
             if let error = store.importErrorMessage {
                 Text(error).font(.callout).foregroundStyle(.red)
             }
         }
-        .padding(16)
-        .sheet(item: $mapped) { repository in
-            AppStoreMappingSheet(releases: store.releases, repository: repository)
+
+        if !otherRepositories.isEmpty {
+            Section("On GitHub") {
+                ForEach(otherRepositories) { remote in
+                    HStack {
+                        Text(remote.fullName)
+                        tags(remote)
+                        Spacer()
+                        Button("Add") { store.addRemoteRepository(from: remote.cloneURL) }
+                            .disabled(!subscriptionManager.canUseRemoteFeatures || store.isImportingRepository)
+                            .help(subscriptionManager.canUseRemoteFeatures
+                                  ? "Browse this repository"
+                                  : "Remote browsing needs Remote Git Pro")
+                    }
+                }
+            }
         }
     }
 
