@@ -27,7 +27,7 @@ struct AppStoreMappingSheet: View {
                         if let saved = releases.mapping(for: repository), !releases.apps.contains(where: { $0.id == saved.appID }) {
                             Text(saved.appName).tag(saved.appID)
                         }
-                        ForEach(releases.apps) { app in
+                        ForEach(releases.apps.filter { !releases.isAppHidden($0.id) || $0.id == appID }) { app in
                             Text("\(app.name) — \(app.bundleID)").tag(app.id)
                         }
                     }

@@ -17,6 +17,7 @@ struct MobileRootView: View {
     @State private var search = ""
     @State private var selection: MobileSelection?
     @State private var showsSettings = false
+    @AppStorage("showsHiddenApps") private var showsHiddenApps = false
     @State private var pendingFirst: RemoteRepository?
     @State private var showsAccounts = false
     @State private var appsError: String?
@@ -202,6 +203,9 @@ struct MobileRootView: View {
     private func row(_ repository: Repository) -> some View {
         NavigationLink(value: MobileSelection.repository(repository.id)) {
             HStack {
+                if let icon = releases.storeIcon(for: repository) {
+                    AppIconView(url: icon, repository: nil, size: 32)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text(repository.name)
@@ -283,7 +287,7 @@ struct MobileRootView: View {
             Text("Add an App Store Connect key to list your apps.").foregroundStyle(.secondary)
             Button("Open Settings") { showsSettings = true }
         }
-        ForEach(apps) { app in
+        ForEach(apps.filter { showsHiddenApps || !releases.isAppHidden($0.id) }) { app in
             let repository = model.linked(to: app.id)
             NavigationLink(value: MobileSelection.app(app.id)) {
                 HStack(spacing: 10) {
@@ -303,7 +307,10 @@ struct MobileRootView: View {
                     }
                 }
             }
+            .contextMenu { HideAppButton(releases: releases, appID: app.id) }
+            .swipeActions { HideAppButton(releases: releases, appID: app.id) }
         }
+        HiddenAppsToggle(releases: releases, apps: apps, showsHidden: $showsHiddenApps)
     }
 
     private func loadApps() async {

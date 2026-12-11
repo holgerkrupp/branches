@@ -235,6 +235,23 @@ final class ReleaseStore {
         save()
     }
 
+    // MARK: - Hidden apps
+
+    /// Shared with hidden repositories, so it syncs the same way.
+    private static func hiddenKey(app id: String) -> String { "app:" + id }
+
+    func isAppHidden(_ appID: String) -> Bool {
+        state.hidden.contains(Self.hiddenKey(app: appID))
+    }
+
+    /// For apps no longer on the App Store. Existing links keep working.
+    func setAppHidden(_ hidden: Bool, appID: String) {
+        let key = Self.hiddenKey(app: appID)
+        if hidden { state.hidden.insert(key) } else { state.hidden.remove(key) }
+        library?.setHidden(hidden, for: key)
+        save()
+    }
+
     // MARK: - Groups
 
     var groups: [RepositoryGroup] {
@@ -463,6 +480,15 @@ final class ReleaseStore {
     var apps: [AppStoreApp] { state.apps ?? [] }
     var appIcons: [String: URL] { state.appIcons ?? [:] }
 
+    func storeIcon(for repository: Repository) -> URL? {
+        mapping(for: repository).flatMap { appIcons[$0.appID] }
+    }
+
+    /// A link made on another device arrives before the apps were ever listed here.
+    func lacksIcons(_ repositories: [Repository]) -> Bool {
+        repositories.contains { mapping(for: $0) != nil && storeIcon(for: $0) == nil }
+    }
+
     private static func credentials(in secrets: any SecretStore) -> AppStoreCredentials? {
         secrets.read(Secret.appStore).flatMap { try? JSONDecoder().decode(AppStoreCredentials.self, from: Data($0.utf8)) }
     }
@@ -502,7 +528,15 @@ final class ReleaseStore {
         let apps = try await client.apps()
         state.apps = apps
         // Icons are a nicety; the list works without them.
-        if let icons = try? await client.appIcons() { state.appIcons = icons }
+        if var icons = try? await client.appIcons() {
+            // Icons found earlier stay if their builds have dropped out of the list.
+            icons.merge(state.appIcons ?? [:]) { new, _ in new }
+            let linked = Set(state.mappings.values.map(\.appID))
+            for appID in linked where icons[appID] == nil {
+                icons[appID] = try? await client.appIcon(appID: appID)
+            }
+            state.appIcons = icons
+        }
         save()
     }
 
@@ -580,7 +614,7 @@ final class ReleaseStore {
             }
         }
         #endif
-        return XcodeProjectScanner.matches(identifiers, in: apps)
+        return XcodeProjectScanner.matches(identifiers, in: apps.filter { !isAppHidden($0.id) })
     }
 
     struct LinkResult {

@@ -589,7 +589,7 @@ final class GitMenuStore {
         }
         await releases.refreshHosts(repositories)
         // Only once the Apps list has been opened.
-        if !releases.apps.isEmpty { try? await releases.loadApps() }
+        if !releases.apps.isEmpty || releases.lacksIcons(visibleRepositories) { try? await releases.loadApps() }
         await releases.synchronize(trackedRepositories)
         await releases.updateUnshipped(trackedRepositories)
     }

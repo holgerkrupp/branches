@@ -94,7 +94,16 @@ nonisolated public struct AppStoreConnectClient: Sendable {
 
     /// Icons of the apps with recent builds, found with a single request.
     public func appIcons() async throws -> [String: URL] {
-        let page = try await page(url("/v1/builds", ["include": "app", "sort": "-uploadedDate", "limit": "200"]))
+        try await icons(["include": "app", "sort": "-uploadedDate", "limit": "200"])
+    }
+
+    /// For an app whose builds are too old to be among everyone's most recent ones.
+    public func appIcon(appID: String) async throws -> URL? {
+        try await icons(["filter[app]": appID, "include": "app", "sort": "-uploadedDate", "limit": "10"])[appID]
+    }
+
+    private func icons(_ query: [String: String]) async throws -> [String: URL] {
+        let page = try await page(url("/v1/builds", query))
         var result: [String: URL] = [:]
         for resource in page.data {
             guard let appID = resource.relationships?.app?.data?.id, result[appID] == nil,

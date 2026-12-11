@@ -15,12 +15,8 @@ struct GitPopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            RepositoryListView(
-                repositories: store.visibleRepositories,
-                selectedRepositoryID: store.selectedRepository?.id,
-                isImportingRepository: store.isImportingRepository,
-                onSelect: store.selectRepository,
-                onRemove: store.removeRepository,
+            RepositoryPickerBar(
+                store: store,
                 onOpenRepository: openRepository,
                 onBrowseRemoteRepository: openRemoteRepository,
                 onCloneRepository: cloneRepository
@@ -135,12 +131,6 @@ struct GitPopoverView: View {
     @ViewBuilder
     private func toolbar(for repository: Repository) -> some View {
         HStack(spacing: 8) {
-            Text(repository.name)
-                .font(.system(size: 13.5, weight: .semibold))
-                .lineLimit(1)
-
-            Spacer(minLength: 0)
-
             Button {
                 store.showArchitecture(at: nil)
                 openMainWindow()
@@ -166,6 +156,8 @@ struct GitPopoverView: View {
             
             .tint(GitLaneColor.main.color)
             .disabled(store.isImportingRepository)
+
+            Spacer(minLength: 0)
 
             syncMenu(for: repository)
 /*

@@ -38,14 +38,22 @@ struct AppListView: View {
     let apps: [AppStoreApp]
     @Binding var selection: String?
 
+    @AppStorage("showsHiddenApps") private var showsHidden = false
+
     var body: some View {
         List(selection: $selection) {
-            ForEach(apps) { app in
+            ForEach(apps.filter { showsHidden || !releases.isAppHidden($0.id) }) { app in
                 let repository = linkedRepository(app.id)
                 HStack(spacing: 8) {
                     AppIconView(url: releases.appIcons[app.id], repository: repository, size: 28)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(app.name).lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text(app.name).lineLimit(1)
+                            if releases.isAppHidden(app.id) {
+                                Image(systemName: "eye.slash").font(.caption).foregroundStyle(.secondary)
+                                    .accessibilityLabel("Hidden")
+                            }
+                        }
                         Text(repository?.name ?? "Not linked")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -61,7 +69,40 @@ struct AppListView: View {
                 }
                 .tag(app.id)
                 .help(app.bundleID)
+                .contextMenu { HideAppButton(releases: releases, appID: app.id) }
             }
+            HiddenAppsToggle(releases: releases, apps: apps, showsHidden: $showsHidden)
+        }
+    }
+}
+
+struct HideAppButton: View {
+    let releases: ReleaseStore
+    let appID: String
+
+    var body: some View {
+        let isHidden = releases.isAppHidden(appID)
+        Button(isHidden ? "Unhide App" : "Hide App", systemImage: isHidden ? "eye" : "eye.slash") {
+            releases.setAppHidden(!isHidden, appID: appID)
+        }
+    }
+}
+
+/// The way back to hidden apps, at the end of the list.
+struct HiddenAppsToggle: View {
+    let releases: ReleaseStore
+    let apps: [AppStoreApp]
+    @Binding var showsHidden: Bool
+
+    var body: some View {
+        let count = apps.filter { releases.isAppHidden($0.id) }.count
+        if count > 0 {
+            Button(showsHidden ? "Hide Hidden Apps" : "Show \(count) Hidden \(count == 1 ? "App" : "Apps")") {
+                showsHidden.toggle()
+            }
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .selectionDisabled()
         }
     }
 }
@@ -109,6 +150,7 @@ struct AppDetailView: View {
                     }
                     .fixedSize()
                     .disabled(linkable.isEmpty || !canLink)
+                    HideAppButton(releases: releases, appID: app.id)
                     Button("Open App Store Connect") {
                         if let url = URL(string: "https://appstoreconnect.apple.com/apps/\(app.id)/distribution") {
                             openURL(url)

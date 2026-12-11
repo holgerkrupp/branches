@@ -110,7 +110,7 @@ final class MobileRepositories {
             }
         }
         await releases.synchronize(added)
-        if !releases.apps.isEmpty { try? await releases.loadApps() }
+        if !releases.apps.isEmpty || releases.lacksIcons(added) { try? await releases.loadApps() }
         await releases.updateUnshipped(added)
     }
 }

@@ -34,10 +34,12 @@ enum RepositoryIconCache {
     }
 }
 
-/// The repository's app icon, or `placeholder` while there is none.
+/// The repository's app icon, else the one of its App Store app, else `placeholder`.
 struct RepositoryIconView<Placeholder: View>: View {
     let repository: Repository
     let size: CGFloat
+    /// For repositories without a local copy to read an icon from.
+    var storeURL: URL?
     @ViewBuilder let placeholder: Placeholder
 
     @State private var image: NSImage?
@@ -50,6 +52,14 @@ struct RepositoryIconView<Placeholder: View>: View {
                     .interpolation(.high)
                     .scaledToFit()
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+            } else if let storeURL {
+                AsyncImage(url: storeURL) { icon in
+                    icon.resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+                } placeholder: {
+                    placeholder
+                }
             } else {
                 placeholder
             }

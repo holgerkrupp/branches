@@ -387,7 +387,7 @@ struct MainWindowView: View {
 
     private func row(_ repository: Repository) -> some View {
         HStack(spacing: 8) {
-            RepositoryIconView(repository: repository, size: 28) {
+            RepositoryIconView(repository: repository, size: 28, storeURL: store.releases.storeIcon(for: repository)) {
                 Image(systemName: repository.source.isRemote ? "network" : "folder")
                     .foregroundStyle(.secondary)
             }
