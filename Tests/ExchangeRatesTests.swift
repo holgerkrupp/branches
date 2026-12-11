@@ -13,3 +13,14 @@ final class ExchangeRatesTests: XCTestCase {
         XCTAssertTrue(ExchangeRates(rates: [:], published: Date(), fetched: .distantPast).isOutdated)
     }
 }
+
+final class LifetimeSalesTests: XCTestCase {
+    func testLifetimeReachesBackToTheFirstYearOfTheStore() {
+        let now = Date(timeIntervalSince1970: 1_797_000_000) // December 2026
+        let periods = SalesRange.lifetimeBuckets(now: now).flatMap(\.periods)
+        XCTAssertEqual(periods.first?.date, "2008")
+        XCTAssertEqual(periods.filter { $0.frequency == .yearly }.count, 18)
+        XCTAssertEqual(periods.filter { $0.frequency == .monthly }.count, 11)
+        XCTAssertEqual(SalesRange.all.buckets(now: now).count, 6)
+    }
+}

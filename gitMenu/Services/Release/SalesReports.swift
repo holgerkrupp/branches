@@ -128,8 +128,13 @@ nonisolated public enum SalesRange: String, CaseIterable, Identifiable, Sendable
         }
     }
 
+    /// Every year the App Store has existed.
+    public static func lifetimeBuckets(now: Date = Date()) -> [SalesBucket] {
+        SalesRange.all.buckets(now: now, years: max(1, Calendar(identifier: .gregorian).component(.year, from: now) - 2008))
+    }
+
     /// Oldest first. Apple dates reports in Pacific time and publishes up to yesterday.
-    public func buckets(now: Date = Date()) -> [SalesBucket] {
+    public func buckets(now: Date = Date(), years: Int = 5) -> [SalesBucket] {
         var apple = Calendar(identifier: .gregorian)
         apple.timeZone = TimeZone(identifier: "America/Los_Angeles")!
         let today = apple.dateComponents([.year, .month, .day], from: now)
@@ -173,7 +178,7 @@ nonisolated public enum SalesRange: String, CaseIterable, Identifiable, Sendable
                 + [SalesBucket(start: thisMonth, periods: days(from: thisMonth, to: day))]
         case .all:
             let thisYear = calendar.date(from: DateComponents(year: today.year, month: 1, day: 1))!
-            let past = (1...5).reversed().map { offset in
+            let past = (1...years).reversed().map { offset in
                 let start = calendar.date(byAdding: .year, value: -offset, to: thisYear)!
                 // Last year's report appears some days into January.
                 let fallback = offset == 1 ? months(12, before: thisYear).map(monthReport) : []

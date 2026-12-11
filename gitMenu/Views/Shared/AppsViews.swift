@@ -36,6 +36,8 @@ struct AppListView: View {
     let releases: ReleaseStore
     let linkedRepository: (String) -> Repository?
     let apps: [AppStoreApp]
+    var sort = AppSort.name
+    var values: [String: Double] = [:]
     @Binding var selection: String?
 
     @AppStorage("showsHiddenApps") private var showsHidden = false
@@ -57,6 +59,7 @@ struct AppListView: View {
                         Text(repository?.name ?? "Not linked")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        AppRankingCaption(sort: sort, value: values[app.id])
                         ForEach(releases.appStatus(app.id, repository: repository)?.platforms ?? []) { platform in
                             if let version = platform.current {
                                 Text("\(platform.platform.title) \(version.versionString) · \(version.stateTitle)")

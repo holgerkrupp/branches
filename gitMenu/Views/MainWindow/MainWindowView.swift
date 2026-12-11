@@ -9,6 +9,7 @@ struct MainWindowView: View {
     @State private var search = ""
     @State private var filter = SidebarFilter.all
     @AppStorage("repositorySort") private var sort = RepositorySort.name
+    @AppStorage("appSort") private var appSort = AppSort.name
     @AppStorage("sidebarTab") private var tab = SidebarTab.repositories
     @State private var selectedAppID: String?
     @State private var appsError: String?
@@ -77,6 +78,9 @@ struct MainWindowView: View {
             SubscriptionPaywallView(subscriptionManager: subscriptionManager)
         }
         .environment(subscriptionManager)
+        .task(id: "\(tab == .apps) \(appSort.rawValue) \(store.releases.apps.count)") {
+            if tab == .apps, appSort.needsSales { await store.releases.loadLifetimeSales() }
+        }
         .linkReportAlert(store.releases)
         .claimsFreePlan(subscriptionManager, releases: store.releases, hosted: store.hostedKeys, isLoaded: store.hasLoadedAll && store.loadingIDs.isEmpty)
     }
@@ -144,15 +148,15 @@ struct MainWindowView: View {
         let matching = releases.apps.filter {
             search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.bundleID.localizedCaseInsensitiveContains(search)
         }
-        func released(_ app: AppStoreApp) -> Date {
-            guard sort == .releaseDate else { return .distantPast }
-            let repository = store.linkedRepository(for: app.id)
-            return releases.appStatus(app.id, repository: repository)?.platforms.compactMap(\.releaseDate).max() ?? .distantPast
-        }
-        return matching.sorted { first, second in
-            let a = released(first), b = released(second)
-            return a != b ? a > b : first.name.localizedStandardCompare(second.name) == .orderedAscending
-        }
+        return releases.sorted(matching, by: appSort, values: rankingValues, repository: store.linkedRepository(for:))
+    }
+
+    /// Sales of apps the plan does not include are not shown.
+    private var rankingValues: [String: Double] {
+        let releases = store.releases
+        let linked = releases.linkedApps
+        let unlocked = releases.apps.filter { !subscriptionManager.isAppLocked($0.id, linked: linked) }
+        return releases.rankingValues(of: unlocked, by: appSort)
     }
 
     private var selectedApp: AppStoreApp? {
@@ -171,7 +175,7 @@ struct MainWindowView: View {
                     Button("Open Settings") { openSettings() }
                 }
             } else {
-                AppListView(releases: store.releases, linkedRepository: { store.linkedRepository(for: $0) }, apps: apps, selection: $selectedAppID)
+                AppListView(releases: store.releases, linkedRepository: { store.linkedRepository(for: $0) }, apps: apps, sort: appSort, values: rankingValues, selection: $selectedAppID)
                     .overlay {
                         if let appsError, store.releases.apps.isEmpty {
                             Text(appsError).foregroundStyle(.red).padding()
@@ -227,13 +231,20 @@ struct MainWindowView: View {
                 .fixedSize()
                 .disabled(store.isImportingRepository)
                 Menu("Sort", systemImage: "arrow.up.arrow.down") {
-                    Picker("Sort By", selection: $sort) {
-                        ForEach(RepositorySort.allCases) { Text($0.rawValue).tag($0) }
+                    if tab == .apps {
+                        Picker("Sort Apps By", selection: $appSort) {
+                            ForEach(AppSort.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                    } else {
+                        Picker("Sort By", selection: $sort) {
+                            ForEach(RepositorySort.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.inline)
                     }
-                    .pickerStyle(.inline)
                 }
                 .fixedSize()
-                .help("Sorted by \(sort.rawValue.lowercased())")
+                .help("Sorted by \((tab == .apps ? appSort.rawValue : sort.rawValue).lowercased())")
                 Spacer()
                 if store.isImportingRepository || !store.loadingIDs.isEmpty || store.releases.isSyncing || store.releases.isLinking {
                     ProgressView().controlSize(.small)

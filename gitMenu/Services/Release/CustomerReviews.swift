@@ -129,6 +129,9 @@ nonisolated extension AppStoreConnectClient {
             return SalesReport.rows(tsv: try SalesReport.text(from: report))
         } catch AppStoreConnectError.server(404, _) {
             return nil
+        } catch AppStoreConnectError.server(400, _) where period.frequency == .yearly {
+            // Years from before the account existed.
+            return nil
         }
     }
 

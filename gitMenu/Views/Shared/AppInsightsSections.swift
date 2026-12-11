@@ -10,6 +10,9 @@ struct AppInsightsSections: View {
     var body: some View {
         if releases.hasAppStoreCredentials, !subscriptionManager.isAppLocked(appID, linked: releases.linkedApps) {
             if let app = releases.apps.first(where: { $0.id == appID }), app.sku != nil {
+                if !releases.insights.vendorNumber.isEmpty {
+                    LifetimeRevenueSection(releases: releases, app: app).id("lifetime-" + app.id)
+                }
                 PerformanceSection(releases: releases, app: app).id(app.id)
                 ReviewsSection(releases: releases, app: app).id("reviews-" + app.id)
             } else {

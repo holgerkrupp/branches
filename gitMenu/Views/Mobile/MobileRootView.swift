@@ -13,6 +13,7 @@ struct MobileRootView: View {
     @State private var model: MobileRepositories
     @AppStorage("sidebarTab") private var tab = SidebarTab.repositories
     @AppStorage("repositorySort") private var sort = RepositorySort.name
+    @AppStorage("appSort") private var appSort = AppSort.name
     @State private var filter = SidebarFilter.all
     @State private var search = ""
     @State private var selection: MobileSelection?
@@ -37,6 +38,9 @@ struct MobileRootView: View {
             NavigationStack { detail }
         }
         .environment(subscriptionManager)
+        .task(id: "\(tab == .apps) \(appSort.rawValue) \(releases.apps.count)") {
+            if tab == .apps, appSort.needsSales { await releases.loadLifetimeSales() }
+        }
         .linkReportAlert(releases)
         .claimsFreePlan(subscriptionManager, releases: releases, hosted: model.hostedKeys)
         .confirmationDialog(
@@ -105,8 +109,14 @@ struct MobileRootView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Sort", systemImage: "arrow.up.arrow.down") {
-                    Picker("Sort By", selection: $sort) {
-                        ForEach(RepositorySort.allCases) { Text($0.rawValue).tag($0) }
+                    if tab == .apps {
+                        Picker("Sort Apps By", selection: $appSort) {
+                            ForEach(AppSort.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                    } else {
+                        Picker("Sort By", selection: $sort) {
+                            ForEach(RepositorySort.allCases) { Text($0.rawValue).tag($0) }
+                        }
                     }
                     Divider()
                     Button("Link All to App Store Apps", systemImage: "link") {
@@ -266,16 +276,16 @@ struct MobileRootView: View {
     // MARK: Apps
 
     private var apps: [AppStoreApp] {
-        func released(_ app: AppStoreApp) -> Date {
-            guard sort == .releaseDate else { return .distantPast }
-            return releases.appStatus(app.id, repository: model.linked(to: app.id))?.platforms.compactMap(\.releaseDate).max() ?? .distantPast
-        }
-        return releases.apps
+        let matching = releases.apps
             .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.bundleID.localizedCaseInsensitiveContains(search) }
-            .sorted { first, second in
-                let a = released(first), b = released(second)
-                return a != b ? a > b : first.name.localizedStandardCompare(second.name) == .orderedAscending
-            }
+        return releases.sorted(matching, by: appSort, values: rankingValues, repository: model.linked(to:))
+    }
+
+    /// Sales of apps the plan does not include are not shown.
+    private var rankingValues: [String: Double] {
+        let linked = releases.linkedApps
+        let unlocked = releases.apps.filter { !subscriptionManager.isAppLocked($0.id, linked: linked) }
+        return releases.rankingValues(of: unlocked, by: appSort)
     }
 
     @ViewBuilder
@@ -287,6 +297,7 @@ struct MobileRootView: View {
             Text("Add an App Store Connect key to list your apps.").foregroundStyle(.secondary)
             Button("Open Settings") { showsSettings = true }
         }
+        let values = rankingValues
         ForEach(apps.filter { showsHiddenApps || !releases.isAppHidden($0.id) }) { app in
             let repository = model.linked(to: app.id)
             NavigationLink(value: MobileSelection.app(app.id)) {
@@ -297,6 +308,7 @@ struct MobileRootView: View {
                         Text(repository?.name ?? "Not linked")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        AppRankingCaption(sort: appSort, value: values[app.id])
                         ForEach(releases.appStatus(app.id, repository: repository)?.platforms ?? []) { platform in
                             if let version = platform.current {
                                 Text("\(platform.platform.title) \(version.versionString) · \(version.stateTitle)")
