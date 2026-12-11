@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 /// The repositories an iPhone or iPad can show: those saved in the iCloud list that
-/// are on GitHub, and the rest of the signed-in account.
+/// are on a known Git server, and the rest of the signed-in accounts.
 @MainActor
 @Observable
 final class MobileRepositories {
@@ -15,22 +15,27 @@ final class MobileRepositories {
         self.releases = releases
     }
 
-    private static let keyPrefix = "git:github.com/"
+    private static let keyPrefix = "git:"
+
+    /// The server and path of a library entry's key, if the app can read that server.
+    private func ref(_ key: String) -> RemoteRef? {
+        guard key.hasPrefix(Self.keyPrefix) else { return nil }
+        return RemoteRef(webURL: URL(string: "https://" + key.dropFirst(Self.keyPrefix.count)))
+    }
 
     var added: [Repository] {
         releases.libraryEntries.compactMap { entry in
-            guard entry.key.hasPrefix(Self.keyPrefix) else { return nil }
-            return repository(fullName: String(entry.key.dropFirst(Self.keyPrefix.count)), name: entry.name)
+            ref(entry.key).map { repository($0, name: entry.name) }
         }
         .filter { !releases.isHidden($0) }
     }
 
-    /// Saved on a Mac without a GitHub remote, so there is nothing to read here.
+    /// Saved on a Mac without a server this app knows, so there is nothing to read here.
     var macOnlyCount: Int {
-        releases.libraryEntries.filter { !$0.key.hasPrefix(Self.keyPrefix) }.count
+        releases.libraryEntries.filter { ref($0.key) == nil }.count
     }
 
-    var notAdded: [GitHubRepository] {
+    var notAdded: [RemoteRepository] {
         let keys = Set(releases.libraryEntries.map(\.key))
         return releases.accountRepositories.filter { !keys.contains(Self.keyPrefix + $0.id) }
     }
@@ -39,20 +44,21 @@ final class MobileRepositories {
         added.first { releases.mapping(for: $0)?.appID == appID }
     }
 
-    func repository(fullName: String, name: String) -> Repository {
-        let webURL = URL(string: "https://github.com/\(fullName)") ?? URL(string: "https://github.com")!
-        let details = releases.metadata(forFullName: fullName)
+    func repository(_ ref: RemoteRef, name: String) -> Repository {
+        let details = releases.metadata(id: ref.id)
+        // Keys are lowercase; the server knows the original spelling.
+        let webURL = ref.host.webURL(details?.path ?? ref.path)
         return Repository(
             // Stable, so a selection survives reloading the list.
-            id: Self.identifier(for: fullName.lowercased()),
+            id: Self.identifier(for: ref.id),
             source: .remote(remoteURL: webURL.absoluteString + ".git"),
             url: webURL,
             name: name,
-            path: details?.fullName ?? fullName,
+            path: ref.host.name + "/" + (details?.path ?? ref.path),
             icon: .symbol("network", .main),
             branches: [],
             commits: [],
-            defaultBranchName: details?.defaultBranch ?? defaultBranches[fullName.lowercased()],
+            defaultBranchName: details?.defaultBranch ?? defaultBranches[ref.id],
             originWebURL: webURL,
             hasRemote: true
         )
@@ -66,8 +72,9 @@ final class MobileRepositories {
         return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
     }
 
-    func add(_ remote: GitHubRepository) {
-        releases.addToLibrary(repository(fullName: remote.fullName, name: String(remote.fullName.split(separator: "/").last ?? "")))
+    func add(_ remote: RemoteRepository) {
+        guard let ref = ref(Self.keyPrefix + remote.id) else { return }
+        releases.addToLibrary(repository(ref, name: String(remote.path.split(separator: "/").last ?? "")))
         Task { await refresh() }
     }
 
@@ -76,10 +83,10 @@ final class MobileRepositories {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        await releases.refreshGitHub(added)
+        await releases.refreshHosts(added)
         for repository in added where repository.defaultBranchName == nil {
-            if let details = try? await releases.gitHubRepository(repository.path) {
-                defaultBranches[repository.path.lowercased()] = details.defaultBranch
+            if let ref = releases.remoteRef(repository), let details = try? await releases.remoteRepository(ref) {
+                defaultBranches[ref.id] = details.defaultBranch
             }
         }
         await releases.synchronize(added)

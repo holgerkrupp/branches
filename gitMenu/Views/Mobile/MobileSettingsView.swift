@@ -13,7 +13,7 @@ struct MobileSettingsView: View {
 
         NavigationStack {
             Form {
-                GitHubAccountSettingsView(releases: releases) { await model.refresh() }
+                GitAccountsSettingsView(releases: releases) { await model.refresh() }
                 AppStoreConnectSettingsView(releases: releases) { await model.refresh() }
 
                 Section("Repositories") {

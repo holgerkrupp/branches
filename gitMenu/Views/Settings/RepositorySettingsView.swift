@@ -16,9 +16,9 @@ struct RepositorySettingsView: View {
     }
 
     /// Account repositories that have not been added yet.
-    private var otherRepositories: [GitHubRepository] {
-        let added = Set(store.repositories.compactMap { GitHubClient.fullName(of: $0.originWebURL)?.lowercased() })
-        return releases.accountRepositories.filter { !added.contains($0.id) && matches($0.fullName) }
+    private var otherRepositories: [RemoteRepository] {
+        let added = Set(store.repositories.compactMap { releases.remoteRef($0)?.id })
+        return releases.accountRepositories.filter { !added.contains($0.id) && matches($0.path) }
     }
 
     var body: some View {
@@ -26,13 +26,13 @@ struct RepositorySettingsView: View {
             TextField("Search", text: $search, prompt: Text("Repository name"))
             Toggle("Hide Forks", isOn: Binding(get: { releases.hidesForks }, set: { releases.hidesForks = $0 }))
             Toggle("Hide Archived", isOn: Binding(get: { releases.hidesArchived }, set: { releases.hidesArchived = $0 }))
-            Button("Refresh from GitHub", systemImage: "arrow.clockwise") {
-                Task { await releases.refreshGitHub(store.repositories) }
+            Button("Refresh from Accounts", systemImage: "arrow.clockwise") {
+                Task { await releases.refreshHosts(store.repositories) }
             }
-            .disabled(releases.githubLogin == nil)
+            .disabled(releases.signedInHosts.isEmpty)
         } footer: {
-            if releases.githubLogin == nil {
-                Text("Sign in under GitHub to detect forks and archived repositories.")
+            if releases.signedInHosts.isEmpty {
+                Text("Sign in under Git Accounts to detect forks and archived repositories.")
             }
         }
         .sheet(item: $mapped) { repository in
@@ -49,10 +49,13 @@ struct RepositorySettingsView: View {
         }
 
         if !otherRepositories.isEmpty {
-            Section("On GitHub") {
+            Section("On Your Accounts") {
                 ForEach(otherRepositories) { remote in
                     HStack {
-                        Text(remote.fullName)
+                        VStack(alignment: .leading) {
+                            Text(remote.path)
+                            Text(remote.host).font(.caption).foregroundStyle(.secondary)
+                        }
                         tags(remote)
                         Spacer()
                         Button("Add") { store.addRemoteRepository(from: remote.cloneURL) }
@@ -67,7 +70,7 @@ struct RepositorySettingsView: View {
     }
 
     @ViewBuilder
-    private func tags(_ metadata: GitHubRepository) -> some View {
+    private func tags(_ metadata: RemoteRepository) -> some View {
         if metadata.isFork {
             Text("Fork").font(.caption).foregroundStyle(.secondary)
         }

@@ -3,12 +3,15 @@ import Observation
 import UserNotifications
 
 /// Shared state behind the menu bar, main window and Settings: repository visibility,
-/// GitHub account, App Store links and their cached statuses.
+/// Git accounts, App Store links and their cached statuses.
 @MainActor
 @Observable
 final class ReleaseStore {
     private enum Secret {
-        static let github = "github-token"
+        /// github.com keeps the name of earlier versions.
+        static func token(_ host: GitHost) -> String {
+            host.name == "github.com" ? "github-token" : "git-token:" + host.name
+        }
         static let appStore = "app-store-connect"
     }
 
@@ -19,10 +22,14 @@ final class ReleaseStore {
         var hidesForks = false
         var hidesArchived = false
         var githubLogin: String?
-        /// Repositories of the signed-in account.
-        var accountRepositories: [GitHubRepository] = []
-        /// Fork and archive flags by lowercased `owner/name`.
-        var metadata: [String: GitHubRepository] = [:]
+        /// Account names by host; `githubLogin` is what earlier versions saved.
+        var logins: [String: String]?
+        /// The user's own servers.
+        var customHosts: [GitHost]?
+        /// Repositories of the signed-in accounts.
+        var remoteRepositories: [RemoteRepository]?
+        /// Fork and archive flags by `RemoteRef.id`.
+        var remoteMetadata: [String: RemoteRepository]?
         /// Optional so files written before groups existed still load.
         var groups: [RepositoryGroup]?
         /// Set once the data of earlier versions has been copied into the library.
@@ -38,11 +45,11 @@ final class ReleaseStore {
     private(set) var errors: [String: String] = [:]
     private(set) var isSyncing = false
     /// Fetched issue lists, keyed by repository and state, so switching tabs is instant.
-    private(set) var issueLists: [String: [GitHubIssue]] = [:]
+    private(set) var issueLists: [String: [RemoteIssue]] = [:]
     /// Status of apps without a repository, fetched when one is opened.
     private(set) var unlinkedStatuses: [String: AppStoreStatus] = [:]
     private(set) var appStoreKey: (issuerID: String, keyID: String)?
-    private(set) var githubError: String?
+    private(set) var hostErrors: [String: String] = [:]
     /// Repositories added on any of the user's Macs.
     private(set) var libraryEntries: [LibraryEntry] = []
 
@@ -73,6 +80,7 @@ final class ReleaseStore {
             try? saved.write(to: fileURL.appendingPathExtension("unreadable"))
         }
         state = decoded ?? State()
+        GitHost.register(state.customHosts ?? [])
         copyToLibrary()
         reloadFromLibrary()
         library?.observeImports { [weak self] in self?.reloadFromLibrary() }
@@ -186,12 +194,16 @@ final class ReleaseStore {
         }
     }
 
-    func metadata(for repository: Repository) -> GitHubRepository? {
-        GitHubClient.fullName(of: repository.originWebURL).flatMap { state.metadata[$0.lowercased()] }
+    func remoteRef(_ repository: Repository) -> RemoteRef? {
+        RemoteRef(webURL: repository.originWebURL)
     }
 
-    func metadata(forFullName name: String) -> GitHubRepository? {
-        state.metadata[name.lowercased()]
+    func metadata(for repository: Repository) -> RemoteRepository? {
+        remoteRef(repository).flatMap { metadata(id: $0.id) }
+    }
+
+    func metadata(id: String) -> RemoteRepository? {
+        state.remoteMetadata?[id]
     }
 
     func isFiltered(_ repository: Repository) -> Bool {
@@ -221,89 +233,157 @@ final class ReleaseStore {
         }
     }
 
-    // MARK: - GitHub
+    // MARK: - Git accounts
 
-    var githubLogin: String? { state.githubLogin }
+    /// The public servers and the user's own.
+    var hosts: [GitHost] { GitHost.publicHosts + (state.customHosts ?? []) }
 
-    var accountRepositories: [GitHubRepository] {
-        state.accountRepositories.filter { !(state.hidesForks && $0.isFork) && !(state.hidesArchived && $0.isArchived) }
+    var signedInHosts: [GitHost] { hosts.filter { login(for: $0) != nil } }
+
+    func login(for host: GitHost) -> String? {
+        state.logins?[host.name] ?? (host.name == "github.com" ? state.githubLogin : nil)
     }
 
-    private var githubClient: GitHubClient? {
-        secrets.read(Secret.github).map { GitHubClient(token: $0, transport: transport) }
+    var accountRepositories: [RemoteRepository] {
+        (state.remoteRepositories ?? []).filter { !(state.hidesForks && $0.isFork) && !(state.hidesArchived && $0.isArchived) }
     }
 
-    private var readingClient: GitHubClient {
-        GitHubClient(token: secrets.read(Secret.github), transport: transport)
+    private func client(_ host: GitHost) -> GitProviderClient {
+        GitProviderClient(host: host, token: secrets.read(Secret.token(host)), transport: transport)
     }
 
-    func gitHubBranches(_ fullName: String) async throws -> [String] {
-        try await readingClient.branches(fullName)
+    func addHost(kind: GitProviderKind, address: String) -> Bool {
+        guard let host = GitHost.custom(kind: kind, address: address), !hosts.contains(where: { $0.name == host.name }) else { return false }
+        state.customHosts = (state.customHosts ?? []) + [host]
+        GitHost.register(state.customHosts ?? [])
+        save()
+        return true
     }
 
-    func gitHubCommits(_ fullName: String, branch: String) async throws -> [GitHubCommit] {
-        try await readingClient.commits(fullName, branch: branch)
+    func removeHost(_ host: GitHost) {
+        signOut(host)
+        state.customHosts?.removeAll { $0 == host }
+        GitHost.register(state.customHosts ?? [])
+        save()
     }
 
-    func gitHubRepository(_ fullName: String) async throws -> GitHubRepository {
-        try await readingClient.repository(fullName)
-    }
-
-    func loadIssues(_ fullName: String, state: String) async throws {
-        issueLists["\(fullName)|\(state)"] = try await readingClient.issues(fullName, state: state)
-    }
-
-    func comments(_ fullName: String, issue: Int) async throws -> [GitHubComment] {
-        try await readingClient.comments(fullName, issue: issue)
+    /// Takes over the tokens earlier versions kept per host. `true` once none is left
+    /// to move, so the old data can go.
+    func importLegacyAccounts(_ data: Data) -> Bool {
+        guard let accounts = try? JSONDecoder().decode([GitHostAccount].self, from: data) else { return false }
+        var complete = true
+        for account in accounts {
+            let stored = "host-token-" + account.id.uuidString
+            let token = account.token.isEmpty ? secrets.read(stored) ?? "" : account.token
+            guard !token.isEmpty else { continue }
+            let address = account.hostURL.isEmpty ? account.kind.defaultURL : account.hostURL
+            let kind: GitProviderKind
+            switch account.kind {
+            case .github: kind = .github
+            case .gitlab: kind = .gitlab
+            case .codeberg: kind = .gitea
+            case .custom: kind = GitHost.of(URL(string: address))?.kind ?? .gitea
+            }
+            guard let typed = GitHost.custom(kind: kind, address: address) else {
+                complete = false
+                continue
+            }
+            let host = hosts.first { $0.name == typed.name } ?? typed
+            do {
+                if secrets.read(Secret.token(host)) == nil { try secrets.write(token, to: Secret.token(host)) }
+                if !hosts.contains(host) {
+                    state.customHosts = (state.customHosts ?? []) + [host]
+                    GitHost.register(state.customHosts ?? [])
+                }
+                // The account name is filled in by the next refresh.
+                if login(for: host) == nil { state.logins = (state.logins ?? [:]).merging([host.name: ""]) { old, _ in old } }
+            } catch {
+                complete = false
+            }
+        }
+        save()
+        return complete
     }
 
     /// Validates the token before it is stored in the Keychain.
-    func connectGitHub(token: String) async {
+    func connect(_ host: GitHost, token: String) async {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { return }
-        githubError = nil
+        hostErrors[host.name] = nil
         do {
-            let login = try await GitHubClient(token: token, transport: transport).login()
-            try secrets.write(token, to: Secret.github)
-            state.githubLogin = login
+            let login = try await GitProviderClient(host: host, token: token, transport: transport).login()
+            try secrets.write(token, to: Secret.token(host))
+            state.logins = (state.logins ?? [:]).merging([host.name: login]) { _, new in new }
             save()
         } catch {
-            githubError = error.localizedDescription
+            hostErrors[host.name] = error.localizedDescription
         }
     }
 
-    func signOutGitHub() {
+    func signOut(_ host: GitHost) {
         do {
-            try secrets.write(nil, to: Secret.github)
-            state.githubLogin = nil
-            issueLists = [:]
-            state.accountRepositories = []
-            state.metadata = [:]
-            githubError = nil
+            try secrets.write(nil, to: Secret.token(host))
+            state.logins?[host.name] = nil
+            if host.name == "github.com" { state.githubLogin = nil }
+            state.remoteRepositories?.removeAll { $0.host == host.name }
+            state.remoteMetadata = state.remoteMetadata?.filter { $0.value.host != host.name }
+            issueLists = issueLists.filter { !$0.key.hasPrefix(host.name + "/") }
+            hostErrors[host.name] = nil
             save()
         } catch {
-            githubError = error.localizedDescription
+            hostErrors[host.name] = error.localizedDescription
         }
     }
 
-    func refreshGitHub(_ repositories: [Repository]) async {
-        guard let client = githubClient else { return }
-        do {
-            if state.githubLogin == nil { state.githubLogin = try await client.login() }
-            let account = try await client.repositories()
-            var metadata = Dictionary(account.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            // Added repositories the account does not own are looked up one by one.
-            for name in repositories.compactMap({ GitHubClient.fullName(of: $0.originWebURL) }) where metadata[name.lowercased()] == nil {
-                metadata[name.lowercased()] = (try? await client.repository(name)) ?? state.metadata[name.lowercased()]
+    /// Lists the repositories of every signed-in account and looks up the added ones.
+    func refreshHosts(_ repositories: [Repository]) async {
+        let added = repositories.compactMap(remoteRef)
+        for host in hosts where secrets.read(Secret.token(host)) != nil {
+            let client = client(host)
+            do {
+                let login: String
+                if let known = self.login(for: host), !known.isEmpty { login = known } else { login = try await client.login() }
+                let account = try await client.repositories()
+                var found = Dictionary(account.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                // Added repositories the account does not own are looked up one by one.
+                for ref in added where ref.host == host && found[ref.id] == nil {
+                    found[ref.id] = (try? await client.repository(ref.path)) ?? state.remoteMetadata?[ref.id]
+                }
+                // Signed out while this was running.
+                guard secrets.read(Secret.token(host)) != nil else { continue }
+                state.logins = (state.logins ?? [:]).merging([host.name: login]) { _, new in new }
+                state.remoteRepositories = (state.remoteRepositories ?? []).filter { $0.host != host.name } + account
+                state.remoteMetadata = (state.remoteMetadata ?? [:]).filter { $0.value.host != host.name }.merging(found) { _, new in new }
+                hostErrors[host.name] = nil
+                save()
+            } catch {
+                hostErrors[host.name] = error.localizedDescription
             }
-            guard state.githubLogin != nil else { return }
-            state.accountRepositories = account
-            state.metadata = metadata
-            githubError = nil
-            save()
-        } catch {
-            githubError = error.localizedDescription
         }
+    }
+
+    func remoteBranches(_ ref: RemoteRef) async throws -> [String] {
+        try await client(ref.host).branches(ref.path)
+    }
+
+    func remoteCommits(_ ref: RemoteRef, branch: String) async throws -> [RemoteCommit] {
+        try await client(ref.host).commits(ref.path, branch: branch)
+    }
+
+    func remoteRepository(_ ref: RemoteRef) async throws -> RemoteRepository {
+        try await client(ref.host).repository(ref.path)
+    }
+
+    func issueList(_ ref: RemoteRef, open: Bool) -> [RemoteIssue]? {
+        issueLists["\(ref.id)|\(open)"]
+    }
+
+    func loadIssues(_ ref: RemoteRef, open: Bool) async throws {
+        issueLists["\(ref.id)|\(open)"] = try await client(ref.host).issues(ref.path, open: open)
+    }
+
+    func comments(_ ref: RemoteRef, issue: Int) async throws -> [RemoteComment] {
+        try await client(ref.host).comments(ref.path, issue: issue)
     }
 
     // MARK: - App Store Connect
@@ -456,9 +536,9 @@ final class ReleaseStore {
             at: repository.url, isRemote: repository.source.isRemote, branch: branch, mapping: mapping, live: live
         )
         #else
-        // There is no Git here; ask GitHub.
-        guard let name = GitHubClient.fullName(of: repository.originWebURL) else { return nil }
-        return try? await readingClient.unshipped(name, branch: branch, mapping: mapping, live: live)
+        // There is no Git here; ask the server.
+        guard let ref = remoteRef(repository) else { return nil }
+        return try? await client(ref.host).unshipped(ref.path, branch: branch, mapping: mapping, live: live)
         #endif
     }
 

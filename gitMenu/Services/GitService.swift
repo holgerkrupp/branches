@@ -364,7 +364,7 @@ extension GitService {
 
         let host = originWebURL.host()?.lowercased() ?? ""
 
-        if host.contains("gitlab") {
+        if GitHost.of(originWebURL)?.kind == .gitlab {
             var components = URLComponents(url: originWebURL.appendingPathComponent("-/merge_requests/new"), resolvingAgainstBaseURL: false)
             components?.queryItems = [
                 URLQueryItem(name: "merge_request[source_branch]", value: sourceBranch),
@@ -1150,6 +1150,8 @@ private extension GitService {
             var components = URLComponents()
             components.scheme = "https"
             components.host = host
+            // A web port belongs to the web address; an SSH port does not.
+            if url.scheme?.lowercased().hasPrefix("http") == true { components.port = url.port }
             components.path = url.path.hasSuffix(".git")
                 ? String(url.path.dropLast(4))
                 : url.path

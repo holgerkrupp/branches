@@ -2,13 +2,13 @@
 import SwiftUI
 
 /// Repositories that are known but not added on this Mac: synced from another Mac, or
-/// fetched from the GitHub account.
+/// fetched from the signed-in Git accounts.
 struct RemoteRepositorySections: View {
     let store: GitMenuStore
     @Bindable var subscriptionManager: SubscriptionManager
     let search: String
 
-    @State private var showsGitHub = false
+    @State private var showsAccounts = false
 
     private var releases: ReleaseStore { store.releases }
 
@@ -24,10 +24,10 @@ struct RemoteRepositorySections: View {
         return releases.libraryEntries.filter { !loaded.contains($0.key) && matches($0.name) }
     }
 
-    private var onGitHub: [GitHubRepository] {
+    private var onAccounts: [RemoteRepository] {
         let known = loadedKeys.union(releases.libraryEntries.map(\.key))
         return releases.accountRepositories.filter { remote in
-            !known.contains("git:github.com/" + remote.id) && matches(remote.fullName)
+            !known.contains("git:" + remote.id) && matches(remote.path)
         }
     }
 
@@ -50,19 +50,19 @@ struct RemoteRepositorySections: View {
             }
         }
 
-        if !onGitHub.isEmpty {
-            Section(isExpanded: Binding(get: { showsGitHub || !search.isEmpty }, set: { showsGitHub = $0 })) {
-                ForEach(onGitHub) { remote in
+        if !onAccounts.isEmpty {
+            Section(isExpanded: Binding(get: { showsAccounts || !search.isEmpty }, set: { showsAccounts = $0 })) {
+                ForEach(onAccounts) { remote in
                     row(
-                        String(remote.fullName.split(separator: "/").last ?? ""),
-                        detail: remote.fullName + (remote.isFork ? " · Fork" : "") + (remote.isArchived ? " · Archived" : ""),
+                        String(remote.path.split(separator: "/").last ?? ""),
+                        detail: remote.host + "/" + remote.path + (remote.isFork ? " · Fork" : "") + (remote.isArchived ? " · Archived" : ""),
                         symbol: "network"
                     ) {
                         Button("Add") { add(remote.cloneURL) }
                     }
                 }
             } header: {
-                Text("On GitHub (\(onGitHub.count))")
+                Text("On Your Accounts (\(onAccounts.count))")
             }
         }
     }

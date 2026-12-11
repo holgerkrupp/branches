@@ -1,19 +1,19 @@
 import SwiftUI
 
-/// The repository's GitHub issues: a list and the selected issue with its comments.
+/// The repository's issues: a list and the selected issue with its comments.
 struct IssuesView: View {
     let releases: ReleaseStore
-    let fullName: String
+    let remote: RemoteRef
 
-    @State private var state = "open"
+    @State private var showsOpen = true
     @State private var search = ""
     @State private var selection: Int?
     @State private var isLoading = false
     @State private var errorMessage: String?
 
-    private var all: [GitHubIssue]? { releases.issueLists["\(fullName)|\(state)"] }
+    private var all: [RemoteIssue]? { releases.issueList(remote, open: showsOpen) }
 
-    private var issues: [GitHubIssue] {
+    private var issues: [RemoteIssue] {
         (all ?? []).filter { issue in
             search.isEmpty || issue.title.localizedCaseInsensitiveContains(search) || "#\(issue.number)".contains(search)
                 || issue.labels.contains { $0.name.localizedCaseInsensitiveContains(search) }
@@ -39,7 +39,7 @@ struct IssuesView: View {
                 List {
                     ForEach(issues) { issue in
                         NavigationLink {
-                            IssueDetailView(releases: releases, fullName: fullName, issue: issue)
+                            IssueDetailView(releases: releases, remote: remote, issue: issue)
                         } label: {
                             row(issue)
                         }
@@ -47,7 +47,7 @@ struct IssuesView: View {
                 }
                 .overlay { status }
             }
-            .task(id: state) { await load() }
+            .task(id: showsOpen) { await load() }
         } else {
             columns
         }
@@ -62,22 +62,22 @@ struct IssuesView: View {
             .frame(width: 320)
             Divider()
             if let issue = (all ?? []).first(where: { $0.number == selection }) {
-                IssueDetailView(releases: releases, fullName: fullName, issue: issue)
+                IssueDetailView(releases: releases, remote: remote, issue: issue)
                     .id(issue.number)
             } else {
                 ContentUnavailableView("Select an Issue", systemImage: "smallcircle.filled.circle")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: state) { await load() }
+        .task(id: showsOpen) { await load() }
     }
 
     private var controls: some View {
         VStack(spacing: 6) {
             HStack {
-                Picker("State", selection: $state) {
-                    Text("Open").tag("open")
-                    Text("Closed").tag("closed")
+                Picker("State", selection: $showsOpen) {
+                    Text("Open").tag(true)
+                    Text("Closed").tag(false)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -87,11 +87,9 @@ struct IssuesView: View {
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
                     .labelStyle(.iconOnly)
                     .disabled(isLoading)
-                if let url = URL(string: "https://github.com/\(fullName)/issues/new") {
-                    Link(destination: url) { Image(systemName: "plus") }
-                        .help("New issue on GitHub")
-                        .accessibilityLabel("New issue on GitHub")
-                }
+                Link(destination: remote.host.newIssueURL(remote.path)) { Image(systemName: "plus") }
+                    .help("New issue on \(remote.host.title)")
+                    .accessibilityLabel("New issue on \(remote.host.title)")
             }
             TextField("Search issues", text: $search)
                 .textFieldStyle(.roundedBorder)
@@ -108,7 +106,7 @@ struct IssuesView: View {
         .overlay { status }
     }
 
-    private func row(_ issue: GitHubIssue) -> some View {
+    private func row(_ issue: RemoteIssue) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(issue.title).lineLimit(2)
             HStack(spacing: 6) {
@@ -129,7 +127,7 @@ struct IssuesView: View {
         if let errorMessage {
             Text(errorMessage).foregroundStyle(.red).multilineTextAlignment(.center).padding()
         } else if all != nil, issues.isEmpty {
-            Text(search.isEmpty ? "No \(state) issues" : "No matching issues").foregroundStyle(.secondary)
+            Text(search.isEmpty ? (showsOpen ? "No open issues" : "No closed issues") : "No matching issues").foregroundStyle(.secondary)
         }
     }
 
@@ -137,7 +135,7 @@ struct IssuesView: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            try await releases.loadIssues(fullName, state: state)
+            try await releases.loadIssues(remote, open: showsOpen)
             errorMessage = nil
         } catch is CancellationError {
         } catch {
@@ -147,7 +145,7 @@ struct IssuesView: View {
 }
 
 private struct IssueLabelView: View {
-    let label: GitHubIssue.Label
+    let label: RemoteIssue.Label
 
     var body: some View {
         Text(label.name)
@@ -168,10 +166,10 @@ private struct IssueLabelView: View {
 
 struct IssueDetailView: View {
     let releases: ReleaseStore
-    let fullName: String
-    let issue: GitHubIssue
+    let remote: RemoteRef
+    let issue: RemoteIssue
 
-    @State private var comments: [GitHubComment] = []
+    @State private var comments: [RemoteComment] = []
     @State private var errorMessage: String?
 
     var body: some View {
@@ -183,11 +181,11 @@ struct IssueDetailView: View {
                 AdaptiveStack {
                     Label(issue.isOpen ? "Open" : "Closed", systemImage: issue.isOpen ? "smallcircle.filled.circle" : "checkmark.circle")
                         .foregroundStyle(issue.isOpen ? .green : .purple)
-                    Text("\(issue.user?.login ?? "Unknown") · \(day(issue.createdAt))")
+                    Text("\(issue.author) · \(day(issue.created))")
                         .foregroundStyle(.secondary)
                     ForEach(issue.labels, id: \.name) { IssueLabelView(label: $0) }
                     Spacer(minLength: 0)
-                    Link("Open on GitHub", destination: issue.webURL)
+                    Link("Open on \(remote.host.title)", destination: issue.webURL)
                 }
                 .font(.callout)
                 Divider()
@@ -196,7 +194,7 @@ struct IssueDetailView: View {
                 ForEach(comments) { comment in
                     GroupBox {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("\(comment.user?.login ?? "Unknown") · \(day(comment.createdAt))")
+                            Text("\(comment.author) · \(day(comment.created))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             text(comment.body)
@@ -218,19 +216,19 @@ struct IssueDetailView: View {
         .task {
             guard issue.commentCount > 0 else { return }
             do {
-                comments = try await releases.comments(fullName, issue: issue.number)
+                comments = try await releases.comments(remote, issue: issue.number)
             } catch {
                 if !Task.isCancelled { errorMessage = error.localizedDescription }
             }
         }
     }
 
-    private func day(_ value: String) -> String {
-        (try? Date(value, strategy: .iso8601))?.formatted(date: .abbreviated, time: .omitted) ?? value
+    private func day(_ value: Date?) -> String {
+        value?.formatted(date: .abbreviated, time: .omitted) ?? ""
     }
 
-    private func text(_ body: String?) -> some View {
-        let source = IssueMarkdown.prepare(body ?? "")
+    private func text(_ body: String) -> some View {
+        let source = IssueMarkdown.prepare(body, projectURL: remote.host.kind == .gitlab ? remote.webURL : nil)
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         let formatted = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
         return Group {

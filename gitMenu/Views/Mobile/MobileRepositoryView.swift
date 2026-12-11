@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 
-/// Overview, History and Issues of one repository, read from GitHub and App Store Connect.
+/// Overview, History and Issues of one repository, read from its Git server and App Store Connect.
 struct MobileRepositoryView: View {
     let releases: ReleaseStore
     @Bindable var subscriptionManager: SubscriptionManager
@@ -11,7 +11,7 @@ struct MobileRepositoryView: View {
     @State private var isEditingMapping = false
     @State private var branches: [String] = []
     @State private var branch = ""
-    @State private var commits: [GitHubCommit] = []
+    @State private var commits: [RemoteCommit] = []
     @State private var historyError: String?
     @State private var isLoadingHistory = false
 
@@ -27,14 +27,17 @@ struct MobileRepositoryView: View {
 
             switch mode {
             case .history: history
-            case .issues: IssuesView(releases: releases, fullName: repository.path)
+            case .issues:
+                if let remote {
+                    IssuesView(releases: releases, remote: remote)
+                }
             default: overview
             }
         }
         .navigationTitle(repository.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Link(destination: repository.url) { Label("Open on GitHub", systemImage: "safari") }
+            Link(destination: repository.url) { Label("Open on \(remote?.host.title ?? "the Web")", systemImage: "safari") }
         }
         .task {
             await releases.updateUnshipped([repository])
@@ -42,6 +45,10 @@ struct MobileRepositoryView: View {
         .sheet(isPresented: $isEditingMapping) {
             AppStoreMappingSheet(releases: releases, repository: repository.with(branches: branches))
         }
+    }
+
+    private var remote: RemoteRef? {
+        releases.remoteRef(repository)
     }
 
     // MARK: - Overview
@@ -107,11 +114,11 @@ struct MobileRepositoryView: View {
     }
 
     private func loadBranches() async {
-        guard subscriptionManager.canUseRemoteFeatures, branches.isEmpty else { return }
+        guard subscriptionManager.canUseRemoteFeatures, branches.isEmpty, let remote else { return }
         do {
-            var names = try await releases.gitHubBranches(repository.path)
+            var names = try await releases.remoteBranches(remote)
             var main = repository.defaultBranchName
-            if main == nil { main = try await releases.gitHubRepository(repository.path).defaultBranch }
+            if main == nil { main = try await releases.remoteRepository(remote).defaultBranch }
             // The default branch leads, even beyond the first page of names.
             if let main {
                 names.removeAll { $0 == main }
@@ -125,11 +132,11 @@ struct MobileRepositoryView: View {
     }
 
     private func loadCommits() async {
-        guard subscriptionManager.canUseRemoteFeatures, !branch.isEmpty else { return }
+        guard subscriptionManager.canUseRemoteFeatures, !branch.isEmpty, let remote else { return }
         isLoadingHistory = true
         defer { isLoadingHistory = false }
         do {
-            commits = try await releases.gitHubCommits(repository.path, branch: branch)
+            commits = try await releases.remoteCommits(remote, branch: branch)
             historyError = nil
         } catch {
             if !Task.isCancelled { historyError = error.localizedDescription }
@@ -137,7 +144,7 @@ struct MobileRepositoryView: View {
     }
 
     private func commitRow(id: String, message: String, detail: String) -> some View {
-        Link(destination: repository.url.appending(path: "commit/\(id)")) {
+        Link(destination: RepositoryWebLinks.commit(id, base: repository.url)) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(message).foregroundStyle(.primary).lineLimit(3)
                 Text("\(String(id.prefix(7))) · \(detail)")

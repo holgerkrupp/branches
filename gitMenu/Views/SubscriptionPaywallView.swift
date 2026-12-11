@@ -48,7 +48,7 @@ struct SubscriptionPaywallView: View {
                 )
                 #else
                 paywallFeatureRow(
-                    title: "Add GitHub repositories",
+                    title: "Add hosted repositories",
                     detail: "Add repositories from your account to this device."
                 )
                 paywallFeatureRow(

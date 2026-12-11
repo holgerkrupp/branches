@@ -5,12 +5,11 @@ import SwiftUI
 /// A sidebar of panes next to a grouped form, as in System Settings.
 struct SettingsView: View {
     let store: GitMenuStore
-    @Bindable var credentialsStore: HostCredentialsStore
     @Bindable var subscriptionManager: SubscriptionManager
 
-    @AppStorage("settings.selectedPane") private var paneName = SettingsPane.github.rawValue
+    @AppStorage("settings.selectedPane") private var paneName = SettingsPane.accounts.rawValue
 
-    private var pane: SettingsPane { SettingsPane(rawValue: paneName) ?? .github }
+    private var pane: SettingsPane { SettingsPane(rawValue: paneName) ?? .accounts }
 
     var body: some View {
         NavigationSplitView {
@@ -28,16 +27,14 @@ struct SettingsView: View {
         } detail: {
             Form {
                 switch pane {
-                case .github:
-                    GitHubAccountSettingsView(releases: store.releases) {
-                        await store.releases.refreshGitHub(store.repositories)
+                case .accounts:
+                    GitAccountsSettingsView(releases: store.releases) {
+                        await store.releases.refreshHosts(store.repositories)
                     }
                 case .appStore:
                     AppStoreConnectSettingsView(releases: store.releases) {
                         await store.releases.synchronize(store.visibleRepositories)
                     }
-                case .hosts:
-                    hosts
                 case .repositories:
                     RepositorySettingsView(store: store, subscriptionManager: subscriptionManager)
                 case .pro:
@@ -52,19 +49,6 @@ struct SettingsView: View {
         .frame(width: 780, height: 580)
         .task {
             subscriptionManager.start()
-        }
-    }
-
-    @ViewBuilder
-    private var hosts: some View {
-        // GitHub has its own validated connection.
-        ForEach($credentialsStore.accounts) { $account in
-            if account.kind != .github {
-                accountCard(account: $account)
-            }
-        }
-        Section {
-            Button("Add Custom Host", systemImage: "plus.circle", action: credentialsStore.addCustomHost)
         }
     }
 
@@ -102,40 +86,17 @@ struct SettingsView: View {
             Text("Local repositories stay free. Remote browsing, clone, pull and push use a subscription with a free trial.")
         }
     }
-
-    private func accountCard(account: Binding<GitHostAccount>) -> some View {
-        let value = account.wrappedValue
-        let isCustom = value.kind == .custom
-
-        return Section {
-            Toggle("Enabled", isOn: account.isEnabled)
-            TextField("Host URL", text: account.hostURL, prompt: Text(isCustom ? "https://git.example.com" : value.kind.defaultURL))
-            TextField("Username", text: account.username, prompt: Text("Optional"))
-            SecureField("Access Token", text: account.token)
-            TextField("Notes", text: account.note, prompt: Text("Optional"))
-            if isCustom {
-                Button("Remove Host", systemImage: "trash", role: .destructive) {
-                    credentialsStore.remove(value.id)
-                }
-            }
-        } header: {
-            Label(value.displayTitle, systemImage: value.kind.symbolName)
-        } footer: {
-            Text(value.statusText)
-        }
-    }
 }
 
 private enum SettingsPane: String, CaseIterable, Identifiable {
-    case github, appStore, hosts, repositories, pro, general
+    case accounts, appStore, repositories, pro, general
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .github: "GitHub"
+        case .accounts: "Git Accounts"
         case .appStore: "App Store Connect"
-        case .hosts: "Other Git Hosts"
         case .repositories: "Repositories"
         case .pro: "Remote Git Pro"
         case .general: "General"
@@ -144,9 +105,8 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .github: "person.crop.circle"
+        case .accounts: "person.crop.circle"
         case .appStore: "app.badge"
-        case .hosts: "network"
         case .repositories: "folder"
         case .pro: "sparkles"
         case .general: "gearshape"
@@ -155,9 +115,8 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
 
     var tint: Color {
         switch self {
-        case .github: .indigo
+        case .accounts: .indigo
         case .appStore: .blue
-        case .hosts: .teal
         case .repositories: .orange
         case .pro: .purple
         case .general: .gray

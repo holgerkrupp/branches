@@ -17,7 +17,7 @@ struct MobileRootView: View {
     @State private var search = ""
     @State private var selection: MobileSelection?
     @State private var showsSettings = false
-    @State private var showsGitHub = false
+    @State private var showsAccounts = false
     @State private var appsError: String?
     @State private var newGroupFor: Repository?
     @State private var newGroupName = ""
@@ -135,21 +135,24 @@ struct MobileRootView: View {
 
         if model.added.isEmpty {
             Section {
-                Text("Add repositories from your GitHub account below, or add them on your Mac and they appear here through iCloud.")
+                Text("Add repositories from your Git accounts below, or add them on your Mac and they appear here through iCloud.")
                     .foregroundStyle(.secondary)
-                if releases.githubLogin == nil {
-                    Button("Sign In to GitHub") { showsSettings = true }
+                if releases.signedInHosts.isEmpty {
+                    Button("Sign In to a Git Account") { showsSettings = true }
                 }
             }
         }
 
         if filter == .all {
-            let remote = model.notAdded.filter { search.isEmpty || $0.fullName.localizedCaseInsensitiveContains(search) }
+            let remote = model.notAdded.filter { search.isEmpty || $0.path.localizedCaseInsensitiveContains(search) }
             if !remote.isEmpty {
-                Section(isExpanded: Binding(get: { showsGitHub || !search.isEmpty || model.added.isEmpty }, set: { showsGitHub = $0 })) {
+                Section(isExpanded: Binding(get: { showsAccounts || !search.isEmpty || model.added.isEmpty }, set: { showsAccounts = $0 })) {
                     ForEach(remote) { repository in
                         HStack {
-                            Text(repository.fullName).lineLimit(1)
+                            VStack(alignment: .leading) {
+                                Text(repository.path).lineLimit(1)
+                                Text(repository.host).font(.caption).foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Button("Add") { add(repository) }
                                 .buttonStyle(.bordered)
@@ -157,12 +160,12 @@ struct MobileRootView: View {
                         .selectionDisabled()
                     }
                 } header: {
-                    Text("On GitHub (\(remote.count))")
+                    Text("On Your Accounts (\(remote.count))")
                 }
             }
             if model.macOnlyCount > 0 {
                 Section {
-                    Text("\(model.macOnlyCount) saved repositories without a GitHub remote are only available on your Mac.")
+                    Text("\(model.macOnlyCount) saved repositories are only available on your Mac. Add their server under Settings if it is self-hosted.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -204,7 +207,7 @@ struct MobileRootView: View {
         }
     }
 
-    private func add(_ remote: GitHubRepository) {
+    private func add(_ remote: RemoteRepository) {
         guard subscriptionManager.requestAccess(to: .browse, onUnlock: { model.add(remote) }) else { return }
         model.add(remote)
     }

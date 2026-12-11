@@ -11,7 +11,7 @@ struct RepositoryDetailView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Picker("View", selection: Binding(get: { mode }, set: { store.detailMode = $0 })) {
-                    ForEach(RepositoryDetailMode.allCases.filter { $0 != .issues || gitHubName != nil }) { mode in
+                    ForEach(RepositoryDetailMode.allCases.filter { $0 != .issues || remote != nil }) { mode in
                         Text(mode.rawValue).tag(mode)
                     }
                 }
@@ -36,9 +36,9 @@ struct RepositoryDetailView: View {
 
             switch mode {
             case .issues:
-                if let gitHubName {
-                    IssuesView(releases: store.releases, fullName: gitHubName)
-                        .id(gitHubName)
+                if let remote {
+                    IssuesView(releases: store.releases, remote: remote)
+                        .id(remote.id)
                 }
             case .overview:
                 OverviewView(store: store, repository: repository)
@@ -57,13 +57,13 @@ struct RepositoryDetailView: View {
         }
     }
 
-    private var gitHubName: String? {
-        GitHubClient.fullName(of: repository.originWebURL)
+    private var remote: RemoteRef? {
+        store.releases.remoteRef(repository)
     }
 
     /// Repositories elsewhere have no Issues tab.
     private var mode: RepositoryDetailMode {
-        store.detailMode == .issues && gitHubName == nil ? .overview : store.detailMode
+        store.detailMode == .issues && remote == nil ? .overview : store.detailMode
     }
 
     private var revision: ArchitectureRevision {

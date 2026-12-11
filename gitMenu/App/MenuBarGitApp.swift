@@ -4,7 +4,6 @@ import SwiftUI
 @main
 struct MenuBarGitApp: App {
     @State private var store: GitMenuStore
-    @State private var credentialsStore: HostCredentialsStore
     @State private var subscriptionManager: SubscriptionManager
 
     init() {
@@ -12,18 +11,19 @@ struct MenuBarGitApp: App {
             ?? UserDefaults.standard.data(forKey: "recentRepositories")
             ?? UserDefaults.standard.data(forKey: "recentRepositoryBookmarks")
             ?? Data()
-        let credentialsData = UserDefaults.standard.data(forKey: "gitHostAccounts") ?? Data()
         let subscriptionManager = SubscriptionManager()
-        // Moves any token of an earlier version to the Keychain before the first refresh.
-        _credentialsStore = State(
-            initialValue: HostCredentialsStore(persistedData: credentialsData)
-        )
+        let releases = ReleaseStore(library: CloudLibrary.open())
+        // Tokens saved by earlier versions, before the first refresh.
+        let accountsKey = "gitHostAccounts"
+        if let accounts = UserDefaults.standard.data(forKey: accountsKey), releases.importLegacyAccounts(accounts) {
+            UserDefaults.standard.removeObject(forKey: accountsKey)
+        }
         _store = State(
             initialValue: GitMenuStore(
                 service: GitService.mock,
                 subscriptionManager: subscriptionManager,
                 persistedRepositoriesData: persistedData,
-                releases: ReleaseStore(library: CloudLibrary.open())
+                releases: releases
             )
         )
         _subscriptionManager = State(initialValue: subscriptionManager)
@@ -66,7 +66,6 @@ struct MenuBarGitApp: App {
         Settings {
             SettingsView(
                 store: store,
-                credentialsStore: credentialsStore,
                 subscriptionManager: subscriptionManager
             )
             .managesActivationPolicy()

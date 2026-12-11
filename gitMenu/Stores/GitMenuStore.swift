@@ -454,7 +454,7 @@ final class GitMenuStore {
         }
     }
 
-    /// Fetches remotes, GitHub metadata and App Store status without blocking the UI.
+    /// Fetches remotes, account metadata and App Store status without blocking the UI.
     func refreshInBackground() async {
         let service = self.service
         await restoreUnloaded()
@@ -469,7 +469,7 @@ final class GitMenuStore {
                 repositories[index] = refreshed
             }
         }
-        await releases.refreshGitHub(repositories)
+        await releases.refreshHosts(repositories)
         // Only once the Apps list has been opened.
         if !releases.apps.isEmpty { try? await releases.loadApps() }
         await releases.synchronize(visibleRepositories)

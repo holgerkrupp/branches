@@ -271,18 +271,6 @@ final class ReleaseServicesTests: XCTestCase {
         XCTAssertEqual(icons, ["42": URL(string: "https://img.example/new/128x128bb.png")!])
     }
 
-    func testListsIssuesWithoutPullRequests() async throws {
-        let transport = MockTransport { _ in ("""
-            [{"number":14,"title":"Multiplatform","state":"open","body":"x","user":{"login":"a"},"labels":[{"name":"bug","color":"ff0000"}],"comments":2,
-              "created_at":"2026-12-10T10:00:00Z","updated_at":"2026-12-10T10:00:00Z","html_url":"https://github.com/a/b/issues/14"},
-             {"number":15,"title":"A pull request","state":"open","body":null,"user":null,"labels":[],"comments":0,"pull_request":{"url":"x"},
-              "created_at":"2026-12-10T10:00:00Z","updated_at":"2026-12-10T10:00:00Z","html_url":"https://github.com/a/b/pull/15"}]
-            """, 200) }
-        let issues = try await GitHubClient(token: nil, transport: transport).issues("a/b", state: "open")
-        XCTAssertEqual(issues.map(\.number), [14])
-        XCTAssertNil(transport.requests.first?.value(forHTTPHeaderField: "Authorization"))
-    }
-
     func testIssueTextShowsImagesAsLinksAndKeepsOnlyWebLinks() {
         let prepared = IssueMarkdown.prepare("a<!-- hidden -->\r\n<img width=\"8\" src=\"https://x/y.png\" />\n![shot](https://x/z.png)")
         XCTAssertEqual(prepared, "a\n[Image](https://x/y.png)\n[Image shot](https://x/z.png)")
@@ -291,11 +279,4 @@ final class ReleaseServicesTests: XCTestCase {
         XCTAssertFalse(IssueMarkdown.isSafeLink(URL(string: "some-app://run")!))
     }
 
-    func testGitHubRepositoryNames() async throws {
-        XCTAssertEqual(GitHubClient.fullName(of: URL(string: "https://github.com/a/b")), "a/b")
-        XCTAssertNil(GitHubClient.fullName(of: URL(string: "https://gitlab.com/a/b")))
-        let transport = MockTransport { _ in (#"[{"full_name":"a/b","fork":true,"archived":false,"clone_url":"https://github.com/a/b.git"}]"#, 200) }
-        let repositories = try await GitHubClient(token: "t", transport: transport).repositories()
-        XCTAssertEqual(repositories.map(\.isFork), [true])
-    }
 }

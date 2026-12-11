@@ -1,26 +1,69 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The GitHub token: validated, kept in the Keychain, removable.
-struct GitHubAccountSettingsView: View {
+/// One section per Git server, all working the same way.
+struct GitAccountsSettingsView: View {
     let releases: ReleaseStore
     /// Runs after signing in, to fetch the account's repositories.
     let onSignedIn: () async -> Void
 
+    @State private var kind = GitProviderKind.gitlab
+    @State private var address = ""
+    @State private var addError: String?
+
+    var body: some View {
+        ForEach(releases.hosts) { host in
+            GitHostSettingsSection(releases: releases, host: host, onSignedIn: onSignedIn)
+        }
+
+        Section {
+            Picker("Server Type", selection: $kind) {
+                ForEach(GitProviderKind.allCases) { Text($0 == .github ? "GitHub Enterprise" : $0.title).tag($0) }
+            }
+            TextField("Address", text: $address, prompt: Text("git.example.com"))
+                .autocorrectionDisabled()
+                .onSubmit(add)
+            Button("Add Server", systemImage: "plus.circle", action: add)
+                .disabled(address.isEmpty)
+            if let addError {
+                Label(addError, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            }
+        } header: {
+            Text("Self-Hosted Server")
+        }
+    }
+
+    private func add() {
+        if releases.addHost(kind: kind, address: address) {
+            address = ""
+            addError = nil
+        } else {
+            addError = "Enter the HTTPS address of a server that is not listed yet."
+        }
+    }
+}
+
+/// The token of one server: validated, kept in the Keychain, removable.
+private struct GitHostSettingsSection: View {
+    let releases: ReleaseStore
+    let host: GitHost
+    let onSignedIn: () async -> Void
+
     @State private var token = ""
     @State private var isWorking = false
+    @State private var showsHelp = false
 
     var body: some View {
         Section {
-            if let login = releases.githubLogin {
+            if let login = releases.login(for: host) {
                 HStack {
-                    Label("Signed in as \(login)", systemImage: "checkmark.seal.fill")
+                    Label(login.isEmpty ? "Signed in" : "Signed in as \(login)", systemImage: "checkmark.seal.fill")
                         .foregroundStyle(.green)
                     Spacer()
-                    Button("Sign Out") { releases.signOutGitHub() }
+                    Button("Sign Out") { releases.signOut(host) }
                 }
             } else {
-                SecureField("Personal Access Token", text: $token)
+                SecureField("Access Token", text: $token)
                     .onSubmit(connect)
                 HStack {
                     Button("Sign In", action: connect)
@@ -28,42 +71,67 @@ struct GitHubAccountSettingsView: View {
                     if isWorking { ProgressView().controlSize(.small) }
                 }
             }
-            if let error = releases.githubError {
+            if let error = releases.hostErrors[host.name] {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
             }
-        } header: {
-            Text("GitHub Account")
-        } footer: {
-            Text("The token lists your repositories and reads their history and issues. It is kept in this device’s Keychain.")
-        }
 
-        Section {
-            Link(destination: Self.fineGrainedTokenURL) {
-                Label("Create a Fine-Grained Token…", systemImage: "key")
+            DisclosureGroup("Create a Token", isExpanded: $showsHelp) {
+                Link(destination: host.tokenURL) {
+                    Label("Open \(host.title)’s Token Page…", systemImage: "key")
+                }
+                ForEach(permissions, id: \.0) { name, value in
+                    LabeledContent(name, value: value)
+                }
+                if host.name == "github.com" {
+                    Link(destination: URL(string: "https://github.com/settings/tokens/new?description=Branches&scopes=repo")!) {
+                        Label("Create a Classic Token Instead…", systemImage: "key.horizontal")
+                    }
+                }
+                Text(note)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
-            LabeledContent("Repository access", value: "All, or those you want to see")
-            LabeledContent("Metadata", value: "Read-only")
-            LabeledContent("Contents", value: "Read-only")
-            LabeledContent("Issues", value: "Read-only")
-            Link(destination: Self.classicTokenURL) {
-                Label("Create a Classic Token Instead…", systemImage: "key.horizontal")
+
+            if !host.isPublic {
+                Button("Remove Server", systemImage: "trash", role: .destructive) { releases.removeHost(host) }
             }
         } header: {
-            Text("Create a Token")
-        } footer: {
-            Text("The first link fills in these permissions; GitHub adds Metadata by itself. A fine-grained token covers one owner. A classic token with the “repo” scope also reaches organizations, but grants write access, which Branches does not use.")
+            Text(host.isPublic ? host.title : "\(host.title) — \(host.kind.title)")
         }
     }
 
-    private static let fineGrainedTokenURL = URL(string: "https://github.com/settings/personal-access-tokens/new?name=Branches&description=Read-only+access+for+the+Branches+app&contents=read&issues=read")!
-    private static let classicTokenURL = URL(string: "https://github.com/settings/tokens/new?description=Branches&scopes=repo")!
+    private var permissions: [(String, String)] {
+        switch host.kind {
+        case .github:
+            return host.name == "github.com"
+                ? [("Metadata", "Read-only"), ("Contents", "Read-only"), ("Issues", "Read-only")]
+                : [("Scope", "repo")]
+        case .gitlab:
+            return [("Scope", "read_api")]
+        case .gitea:
+            return [("user", "Read"), ("repository", "Read"), ("issue", "Read")]
+        }
+    }
+
+    private var note: String {
+        switch host.kind {
+        case .github:
+            return host.name == "github.com"
+                ? "The first link fills in these permissions; GitHub adds Metadata by itself. A fine-grained token covers one owner. A classic token with the “repo” scope also reaches organizations, but grants write access, which Branches does not use."
+                : "The “repo” scope also grants write access, which Branches does not use."
+        case .gitlab:
+            return "The link fills in the name and scope."
+        case .gitea:
+            return "Under Generate New Token, set these three permissions to Read."
+        }
+    }
 
     private func connect() {
         let value = token
         isWorking = true
         Task {
-            await releases.connectGitHub(token: value)
-            if releases.githubLogin != nil {
+            await releases.connect(host, token: value)
+            if releases.login(for: host) != nil {
                 token = ""
                 await onSignedIn()
             }
