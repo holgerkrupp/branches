@@ -8,6 +8,9 @@ struct IssuesView: View {
     @State private var showsOpen = true
     @State private var search = ""
     @State private var selection: Int?
+    /// Stays on screen when closing it moves it to the other list.
+    @State private var shown: RemoteIssue?
+    @State private var isCreating = false
     @State private var isLoading = false
     @State private var errorMessage: String?
 
@@ -33,6 +36,18 @@ struct IssuesView: View {
     }
 
     var body: some View {
+        layout
+            .sheet(isPresented: $isCreating) {
+                IssueEditorSheet(releases: releases, remote: remote) { issue in
+                    showsOpen = true
+                    shown = issue
+                    selection = issue.number
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var layout: some View {
         if isCompact {
             VStack(spacing: 8) {
                 controls
@@ -61,7 +76,7 @@ struct IssuesView: View {
             }
             .frame(width: 320)
             Divider()
-            if let issue = (all ?? []).first(where: { $0.number == selection }) {
+            if let issue = shown, issue.number == selection {
                 IssueDetailView(releases: releases, remote: remote, issue: issue)
                     .id(issue.number)
             } else {
@@ -70,6 +85,9 @@ struct IssuesView: View {
             }
         }
         .task(id: showsOpen) { await load() }
+        .onChange(of: selection) { _, number in
+            if shown?.number != number { shown = (all ?? []).first { $0.number == number } }
+        }
     }
 
     private var controls: some View {
@@ -87,9 +105,14 @@ struct IssuesView: View {
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
                     .labelStyle(.iconOnly)
                     .disabled(isLoading)
-                Link(destination: remote.host.newIssueURL(remote.path)) { Image(systemName: "plus") }
-                    .help("New issue on \(remote.host.title)")
-                    .accessibilityLabel("New issue on \(remote.host.title)")
+                if releases.canWrite(to: remote.host) {
+                    Button("New Issue", systemImage: "plus") { isCreating = true }
+                        .labelStyle(.iconOnly)
+                } else {
+                    Link(destination: remote.host.newIssueURL(remote.path)) { Image(systemName: "plus") }
+                        .help("New issue on \(remote.host.title)")
+                        .accessibilityLabel("New issue on \(remote.host.title)")
+                }
             }
             TextField("Search issues", text: $search)
                 .textFieldStyle(.roundedBorder)
@@ -167,10 +190,19 @@ private struct IssueLabelView: View {
 struct IssueDetailView: View {
     let releases: ReleaseStore
     let remote: RemoteRef
-    let issue: RemoteIssue
 
+    @State private var issue: RemoteIssue
     @State private var comments: [RemoteComment] = []
+    @State private var draft = ""
+    @State private var isEditing = false
+    @State private var isWorking = false
     @State private var errorMessage: String?
+
+    init(releases: ReleaseStore, remote: RemoteRef, issue: RemoteIssue) {
+        self.releases = releases
+        self.remote = remote
+        _issue = State(initialValue: issue)
+    }
 
     var body: some View {
         ScrollView {
@@ -206,6 +238,7 @@ struct IssueDetailView: View {
                 if let errorMessage {
                     Text(errorMessage).foregroundStyle(.red)
                 }
+                actions
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -215,11 +248,65 @@ struct IssueDetailView: View {
         })
         .task {
             guard issue.commentCount > 0 else { return }
-            do {
-                comments = try await releases.comments(remote, issue: issue.number)
-            } catch {
-                if !Task.isCancelled { errorMessage = error.localizedDescription }
+            await loadComments()
+        }
+        .sheet(isPresented: $isEditing) {
+            IssueEditorSheet(releases: releases, remote: remote, issue: issue) { issue = $0 }
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if releases.canWrite(to: remote.host) {
+            TextEditor(text: $draft)
+                .frame(minHeight: 80)
+                .padding(4)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+                .accessibilityLabel("New comment")
+            AdaptiveStack {
+                Button("Comment") {
+                    perform {
+                        try await releases.addComment(remote, issue: issue.number, body: draft)
+                        draft = ""
+                        await loadComments()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Edit…") { isEditing = true }
+                Button(issue.isOpen ? "Close Issue" : "Reopen Issue") {
+                    perform {
+                        issue = try await releases.setIssueOpen(remote, number: issue.number, open: !issue.isOpen)
+                    }
+                }
+                if isWorking { ProgressView().controlSize(.small) }
             }
+            .disabled(isWorking)
+        } else {
+            Text("Sign in to \(remote.host.title) in Settings to comment, edit or close issues.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func perform(_ change: @escaping () async throws -> Void) {
+        isWorking = true
+        errorMessage = nil
+        Task {
+            do {
+                try await change()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isWorking = false
+        }
+    }
+
+    private func loadComments() async {
+        do {
+            comments = try await releases.comments(remote, issue: issue.number)
+        } catch {
+            if !Task.isCancelled { errorMessage = error.localizedDescription }
         }
     }
 

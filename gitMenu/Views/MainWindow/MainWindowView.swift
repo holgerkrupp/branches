@@ -76,6 +76,9 @@ struct MainWindowView: View {
         .sheet(isPresented: $subscriptionManager.isPaywallPresented) {
             SubscriptionPaywallView(subscriptionManager: subscriptionManager)
         }
+        .environment(subscriptionManager)
+        .linkReportAlert(store.releases)
+        .claimsFreePlan(subscriptionManager, releases: store.releases, hosted: store.hostedKeys, isLoaded: store.hasLoadedAll && store.loadingIDs.isEmpty)
     }
 
     private var sidebar: some View {
@@ -217,6 +220,9 @@ struct MainWindowView: View {
                     Button("Clone…") { actions.clone() }
                     Divider()
                     Button("New Group…") { createGroup() }
+                    Divider()
+                    Button("Link All to App Store Apps") { store.linkAllApps() }
+                        .disabled(store.releases.isLinking)
                 }
                 .fixedSize()
                 .disabled(store.isImportingRepository)
@@ -229,7 +235,7 @@ struct MainWindowView: View {
                 .fixedSize()
                 .help("Sorted by \(sort.rawValue.lowercased())")
                 Spacer()
-                if store.isImportingRepository || store.releases.isSyncing {
+                if store.isImportingRepository || !store.loadingIDs.isEmpty || store.releases.isSyncing || store.releases.isLinking {
                     ProgressView().controlSize(.small)
                 }
                 Button("Refresh", systemImage: "arrow.clockwise") {
@@ -386,7 +392,12 @@ struct MainWindowView: View {
                     .foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(repository.name).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(repository.name).lineLimit(1)
+                    if store.loadingIDs.contains(repository.id) {
+                        ProgressView().controlSize(.mini).accessibilityLabel("Fetching history")
+                    }
+                }
                 if sort == .releaseDate, let released = store.releases.releaseDate(for: repository) {
                     Text("Released \(released.formatted(date: .abbreviated, time: .omitted))")
                         .font(.caption)

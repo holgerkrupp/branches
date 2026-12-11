@@ -19,7 +19,6 @@ struct RemoteRepositorySections: View {
     private var loadedKeys: Set<String> { Set(store.repositories.map(\.stableKey)) }
 
     private var missing: [LibraryEntry] {
-        guard !store.isImportingRepository else { return [] }
         let loaded = loadedKeys
         return releases.libraryEntries.filter { !loaded.contains($0.key) && matches($0.name) }
     }
@@ -68,7 +67,6 @@ struct RemoteRepositorySections: View {
     }
 
     private func add(_ address: String) {
-        guard subscriptionManager.requestAccess(to: .browse, onUnlock: { add(address) }) else { return }
         store.addRemoteRepository(from: address)
     }
 
@@ -85,7 +83,6 @@ struct RemoteRepositorySections: View {
             Spacer(minLength: 4)
             action()
                 .controlSize(.small)
-                .disabled(store.isImportingRepository)
         }
         .help(detail)
         .selectionDisabled()

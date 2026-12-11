@@ -6,11 +6,16 @@ struct AppStoreMappingSheet: View {
     let repository: Repository
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(SubscriptionManager.self) private var subscriptionManager
     @State private var appID = ""
     @State private var tagFormat = "v{version}"
     @State private var branch = ""
     @State private var isLoading = false
     @State private var errorMessage: String?
+
+    private var canLink: Bool {
+        subscriptionManager.canLinkApp(repository.stableKey, appID: appID.isEmpty ? nil : appID, linked: releases.linkedApps)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -33,6 +38,15 @@ struct AppStoreMappingSheet: View {
                     }
                     Text("Platforms are detected automatically. Use {version} and optionally {build}, matching the tags you create for releases.")
                         .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if !canLink {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(PaywallReason.apps.summary).foregroundStyle(.secondary)
+                        Button("Subscribe…", action: subscribe)
+                    }
+                } else if !subscriptionManager.isUnlimited, subscriptionManager.freeAppID == nil {
+                    Text("The free version stays with the first app you link. Only Pro lets you use others.")
                         .foregroundStyle(.secondary)
                 }
                 if isLoading {
@@ -62,7 +76,7 @@ struct AppStoreMappingSheet: View {
                     ))
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(appID.isEmpty || !tagFormat.contains("{version}"))
+                .disabled(appID.isEmpty || !tagFormat.contains("{version}") || !canLink)
             }
             .padding()
         }
@@ -75,18 +89,36 @@ struct AppStoreMappingSheet: View {
                 tagFormat = mapping.tagFormat
                 branch = mapping.branch ?? ""
             }
-            guard releases.apps.isEmpty else { return }
-            isLoading = true
-            do {
-                try await releases.loadApps()
-            } catch {
-                errorMessage = error.localizedDescription
+            if releases.apps.isEmpty {
+                isLoading = true
+                do {
+                    try await releases.loadApps()
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+                isLoading = false
             }
-            isLoading = false
+            // Preselects the app the Xcode project belongs to.
+            if releases.mapping(for: repository) == nil {
+                let found = await releases.detectedApps(for: repository)
+                if appID.isEmpty, let app = found.first { appID = app.id }
+            }
+        }
+    }
+
+    /// The paywall is presented by the window, so this sheet closes first.
+    private func subscribe() {
+        let subscriptionManager = subscriptionManager
+        dismiss()
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            subscriptionManager.presentPaywall(.apps)
         }
     }
 
     private func save(_ mapping: AppStoreMapping?) {
+        // Saving the first link fixes the free app.
+        if let mapping { subscriptionManager.claimApp(mapping.appID) }
         let releases = releases, repository = repository
         Task { await releases.setMapping(mapping, for: repository) }
         dismiss()

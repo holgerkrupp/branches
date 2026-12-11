@@ -21,7 +21,19 @@ struct UnshippedSections<Row: View>: View {
         return groups
     }
 
+    @Environment(SubscriptionManager.self) private var subscriptionManager
+
+    private var isLocked: Bool {
+        releases.mapping(for: repository).map { subscriptionManager.isAppLocked($0.appID, linked: releases.linkedApps) } ?? false
+    }
+
     var body: some View {
+        if !isLocked {
+            sections
+        }
+    }
+
+    private var sections: some View {
         ForEach(unshippedGroups, id: \.platforms) { group in
             section(group.state, platforms: group.platforms.map(\.title).joined(separator: ", "))
         }

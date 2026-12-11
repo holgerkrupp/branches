@@ -30,6 +30,15 @@ final class MobileRepositories {
         .filter { !releases.isHidden($0) }
     }
 
+    /// Everything is hosted here, so the free version opens one of these.
+    var hostedKeys: [String] {
+        releases.libraryEntries.map(\.key).filter { ref($0) != nil }
+    }
+
+    func isLocked(_ repository: Repository, by subscription: SubscriptionManager) -> Bool {
+        subscription.isRepositoryLocked(repository.stableKey, existing: hostedKeys)
+    }
+
     /// Saved on a Mac without a server this app knows, so there is nothing to read here.
     var macOnlyCount: Int {
         releases.libraryEntries.filter { ref($0.key) == nil }.count
@@ -72,10 +81,21 @@ final class MobileRepositories {
         return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
     }
 
-    func add(_ remote: RemoteRepository) {
+    func add(_ remote: RemoteRepository, subscription: SubscriptionManager) {
         guard let ref = ref(Self.keyPrefix + remote.id) else { return }
-        releases.addToLibrary(repository(ref, name: String(remote.path.split(separator: "/").last ?? "")))
-        Task { await refresh() }
+        let name = String(remote.path.split(separator: "/").last ?? "")
+        releases.addToLibrary(repository(ref, name: name))
+        // The account list already knows the default branch.
+        if let branch = remote.defaultBranch { defaultBranches[ref.id] = branch }
+        // A full refresh would be skipped while another one runs.
+        Task {
+            let added = repository(ref, name: name)
+            await releases.linkApps([added]) {
+                subscription.allowsAutomaticLink($0, appID: $1, linked: releases.linkedApps)
+            }
+            await releases.synchronize([added])
+            await releases.updateUnshipped([added])
+        }
     }
 
     func refresh() async {

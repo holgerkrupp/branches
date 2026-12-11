@@ -73,6 +73,7 @@ struct AppDetailView: View {
     let app: AppStoreApp
 
     @Environment(\.openURL) private var openURL
+    @Environment(SubscriptionManager.self) private var subscriptionManager
 
     private var linkable: [Repository] {
         repositories
@@ -82,6 +83,11 @@ struct AppDetailView: View {
 
     var body: some View {
         let status = releases.appStatus(app.id, repository: nil)
+        let linked = releases.linkedApps
+        let isLocked = subscriptionManager.isAppLocked(app.id, linked: linked)
+        // Free users may link their app when no other link exists.
+        let canLink = subscriptionManager.isUnlimited
+            || linked.isEmpty && (subscriptionManager.freeAppID ?? app.id) == app.id
 
         Form {
             Section {
@@ -102,7 +108,7 @@ struct AppDetailView: View {
                         }
                     }
                     .fixedSize()
-                    .disabled(linkable.isEmpty)
+                    .disabled(linkable.isEmpty || !canLink)
                     Button("Open App Store Connect") {
                         if let url = URL(string: "https://appstoreconnect.apple.com/apps/\(app.id)/distribution") {
                             openURL(url)
@@ -111,23 +117,32 @@ struct AppDetailView: View {
                 }
             }
 
-            AppInsightsSections(releases: releases, appID: app.id)
+            if !isLocked {
+                AppInsightsSections(releases: releases, appID: app.id)
 
-            if let error = releases.errors[app.id] {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-            } else if status == nil {
-                ProgressView("Loading release status…")
-            } else if status?.platforms.isEmpty == true {
-                Text("No App Store versions or TestFlight builds yet.").foregroundStyle(.secondary)
-            }
-            ForEach(status?.platforms ?? []) { platform in
-                Section(platform.platform.title) {
-                    AppStorePlatformDetails(status: platform)
+                if let error = releases.errors[app.id] {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                } else if status == nil {
+                    ProgressView("Loading release status…")
+                } else if status?.platforms.isEmpty == true {
+                    Text("No App Store versions or TestFlight builds yet.").foregroundStyle(.secondary)
                 }
+                ForEach(status?.platforms ?? []) { platform in
+                    Section(platform.platform.title) {
+                        AppStorePlatformDetails(status: platform)
+                    }
+                }
+            } else if canLink {
+                Text("Link this app to a repository to see its release status, sales and reviews.")
+                    .foregroundStyle(.secondary)
+            } else {
+                LockedView(reason: .apps)
             }
         }
         .formStyle(.grouped)
         .navigationTitle(app.name)
-        .task(id: app.id) { await releases.loadStatus(ofApp: app) }
+        .task(id: isLocked) {
+            if !isLocked { await releases.loadStatus(ofApp: app) }
+        }
     }
 }

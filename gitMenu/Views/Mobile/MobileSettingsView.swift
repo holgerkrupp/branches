@@ -23,8 +23,17 @@ struct MobileSettingsView: View {
                 Section("iCloud") {
                     Text(iCloudStatus).foregroundStyle(.secondary)
                 }
-                Section("Remote Git Pro") {
+                Section("Branches Pro") {
                     Text(subscriptionManager.accessDescription)
+                    if !subscriptionManager.isUnlimited {
+                        Button("Subscribe…") {
+                            dismiss()
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(600))
+                                subscriptionManager.presentPaywall(.repositories)
+                            }
+                        }
+                    }
                     Button("Restore Purchases") { Task { await subscriptionManager.restorePurchases() } }
                     Button("Manage Subscription") { subscriptionManager.openManageSubscriptions() }
                 }

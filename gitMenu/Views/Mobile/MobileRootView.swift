@@ -17,6 +17,7 @@ struct MobileRootView: View {
     @State private var search = ""
     @State private var selection: MobileSelection?
     @State private var showsSettings = false
+    @State private var pendingFirst: RemoteRepository?
     @State private var showsAccounts = false
     @State private var appsError: String?
     @State private var newGroupFor: Repository?
@@ -33,6 +34,22 @@ struct MobileRootView: View {
             sidebar
         } detail: {
             NavigationStack { detail }
+        }
+        .environment(subscriptionManager)
+        .linkReportAlert(releases)
+        .claimsFreePlan(subscriptionManager, releases: releases, hosted: model.hostedKeys)
+        .confirmationDialog(
+            "Use this as your free repository?",
+            isPresented: Binding(get: { pendingFirst != nil }, set: { if !$0 { pendingFirst = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingFirst
+        ) { remote in
+            Button("Add") {
+                subscriptionManager.claimRepository("git:" + remote.id)
+                model.add(remote, subscription: subscriptionManager)
+            }
+        } message: { remote in
+            Text("\(remote.path)\n\nThe free version stays with the first repository you add. Only Pro lets you use others.")
         }
         .sheet(isPresented: $showsSettings) {
             MobileSettingsView(model: model, subscriptionManager: subscriptionManager)
@@ -90,6 +107,15 @@ struct MobileRootView: View {
                     Picker("Sort By", selection: $sort) {
                         ForEach(RepositorySort.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    Divider()
+                    Button("Link All to App Store Apps", systemImage: "link") {
+                        Task {
+                            await releases.linkAll(model.added.filter { !model.isLocked($0, by: subscriptionManager) }) {
+                                subscriptionManager.allowsAutomaticLink($0, appID: $1, linked: releases.linkedApps)
+                            }
+                        }
+                    }
+                    .disabled(releases.isLinking)
                 }
             }
         }
@@ -177,7 +203,13 @@ struct MobileRootView: View {
         NavigationLink(value: MobileSelection.repository(repository.id)) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(repository.name)
+                    HStack(spacing: 4) {
+                        Text(repository.name)
+                        if model.isLocked(repository, by: subscriptionManager) {
+                            Image(systemName: "lock").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityLabel("Locked")
+                        }
+                    }
                     if sort == .releaseDate, let released = releases.releaseDate(for: repository) {
                         Text("Released \(released.formatted(date: .abbreviated, time: .omitted))")
                             .font(.caption)
@@ -208,8 +240,15 @@ struct MobileRootView: View {
     }
 
     private func add(_ remote: RemoteRepository) {
-        guard subscriptionManager.requestAccess(to: .browse, onUnlock: { model.add(remote) }) else { return }
-        model.add(remote)
+        guard subscriptionManager.canAddRepository("git:" + remote.id, existing: model.hostedKeys) else {
+            subscriptionManager.presentPaywall(.repositories) { model.add(remote, subscription: subscriptionManager) }
+            return
+        }
+        if !subscriptionManager.isUnlimited, subscriptionManager.freeRepositoryKey == nil {
+            pendingFirst = remote
+        } else {
+            model.add(remote, subscription: subscriptionManager)
+        }
     }
 
     private func createGroup() {
@@ -281,11 +320,27 @@ struct MobileRootView: View {
     // MARK: - Detail
 
     @ViewBuilder
+    private func repositoryDetail(_ repository: Repository) -> some View {
+        if model.isLocked(repository, by: subscriptionManager) {
+            LockedView(
+                reason: .repositories,
+                chooseTitle: subscriptionManager.freeRepositoryKey == nil ? "Keep This Repository Free" : nil
+            ) {
+                subscriptionManager.claimRepository(repository.stableKey)
+            }
+            .padding(30)
+            .navigationTitle(repository.name)
+        } else {
+            MobileRepositoryView(releases: releases, repository: repository)
+        }
+    }
+
+    @ViewBuilder
     private var detail: some View {
         switch selection {
         case let .repository(id):
             if let repository = model.added.first(where: { $0.id == id }) {
-                MobileRepositoryView(releases: releases, subscriptionManager: subscriptionManager, repository: repository)
+                repositoryDetail(repository)
                     .id(id)
             } else {
                 ContentUnavailableView("Select a Repository", systemImage: "arrow.triangle.branch")
@@ -293,7 +348,7 @@ struct MobileRootView: View {
         case let .app(id):
             if let app = releases.apps.first(where: { $0.id == id }) {
                 if let repository = model.linked(to: id) {
-                    MobileRepositoryView(releases: releases, subscriptionManager: subscriptionManager, repository: repository)
+                    repositoryDetail(repository)
                         .id(id)
                 } else {
                     AppDetailView(releases: releases, repositories: model.added, app: app)

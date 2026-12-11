@@ -11,6 +11,8 @@ struct SettingsView: View {
 
     private var pane: SettingsPane { SettingsPane(rawValue: paneName) ?? .accounts }
 
+    @State private var showsPaywall = false
+
     var body: some View {
         NavigationSplitView {
             List(SettingsPane.allCases, selection: Binding(get: { pane }, set: { paneName = $0.rawValue })) { item in
@@ -47,6 +49,7 @@ struct SettingsView: View {
             .navigationTitle(pane.title)
         }
         .frame(width: 780, height: 580)
+        .environment(subscriptionManager)
         .task {
             subscriptionManager.start()
         }
@@ -56,34 +59,32 @@ struct SettingsView: View {
         Section {
             LabeledContent("Status") {
                 Text(subscriptionManager.accessDescription)
-                    .foregroundStyle(subscriptionManager.canUseRemoteFeatures ? .green : .secondary)
+                    .foregroundStyle(subscriptionManager.isUnlimited ? .green : .secondary)
             }
             HStack {
-                if !subscriptionManager.hasStartedTrial {
-                    Button("Start Free Trial") {
-                        subscriptionManager.startTrial()
+                if !subscriptionManager.isUnlimited, !subscriptionManager.products.isEmpty {
+                    Button("Subscribe…") {
+                        showsPaywall = true
                     }
                     .buttonStyle(.borderedProminent)
-                }
-                if let product = subscriptionManager.products.first {
-                    Button("Subscribe for \(product.displayPrice)") {
-                        Task { await subscriptionManager.purchase(product) }
-                    }
-                    .disabled(subscriptionManager.isProcessingPurchase)
                 }
                 Spacer()
                 Button("Restore Purchases") {
                     Task { await subscriptionManager.restorePurchases() }
                 }
+                .disabled(subscriptionManager.isProcessingPurchase)
                 Button("Manage") { subscriptionManager.openManageSubscriptions() }
             }
             if let message = subscriptionManager.purchaseErrorMessage, !message.isEmpty {
                 Text(message).foregroundStyle(.red)
             }
         } header: {
-            Text("Remote Git Pro")
+            Text("Branches Pro")
         } footer: {
-            Text("Local repositories stay free. Remote browsing, clone, pull and push use a subscription with a free trial.")
+            Text("Free: all folders on this Mac, plus the first hosted repository and App Store app you choose. The subscription removes both limits.")
+        }
+        .sheet(isPresented: $showsPaywall) {
+            SubscriptionPaywallView(subscriptionManager: subscriptionManager)
         }
     }
 }
@@ -98,7 +99,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .accounts: "Git Accounts"
         case .appStore: "App Store Connect"
         case .repositories: "Repositories"
-        case .pro: "Remote Git Pro"
+        case .pro: "Branches Pro"
         case .general: "General"
         }
     }

@@ -105,3 +105,72 @@ final class GitProviderTests: XCTestCase {
         XCTAssertEqual(unshipped.source, .tag)
     }
 }
+
+private final class Recorder: HTTPTransport, @unchecked Sendable {
+    var requests: [URLRequest] = []
+    var answer: (String, Int) = ("{}", 201)
+
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        requests.append(request)
+        return (Data(answer.0.utf8), answer.1)
+    }
+
+    var last: String {
+        let request = requests.last!
+        let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
+        let fields = body.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+        return "\(request.httpMethod!) \(request.url!.absoluteString) \(fields)".trimmingCharacters(in: .whitespaces)
+    }
+}
+
+final class GitProviderWriteTests: XCTestCase {
+    private let recorder = Recorder()
+
+    private func client(_ host: GitHost, token: String? = "secret") -> GitProviderClient {
+        GitProviderClient(host: host, token: token, transport: recorder)
+    }
+
+    func testTagsAndBranchesUseEachServersCalls() async throws {
+        try await client(.github).createTag("me/app", name: "v1.0", commit: "abc")
+        XCTAssertEqual(recorder.last, "POST https://api.github.com/repos/me/app/git/refs ref=refs/tags/v1.0 sha=abc")
+        try await client(.gitlab).createTag("group/app", name: "v1.0", commit: "abc")
+        XCTAssertEqual(recorder.last, "POST https://gitlab.com/api/v4/projects/group%2Fapp/repository/tags ref=abc tag_name=v1.0")
+        try await client(.codeberg).createBranch("me/app", name: "fix/a", commit: "abc")
+        XCTAssertEqual(recorder.last, "POST https://codeberg.org/api/v1/repos/me/app/branches new_branch_name=fix/a old_ref_name=abc")
+        try await client(.gitlab).deleteBranch("group/app", name: "fix/a")
+        XCTAssertEqual(recorder.last, "DELETE https://gitlab.com/api/v4/projects/group%2Fapp/repository/branches/fix%2Fa")
+        try await client(.github).deleteTag("me/app", name: "v1.0")
+        XCTAssertEqual(recorder.last, "DELETE https://api.github.com/repos/me/app/git/refs/tags/v1.0")
+    }
+
+    func testClosingAndEditingIssues() async throws {
+        recorder.answer = (#"{"number":3,"title":"T","state":"closed","html_url":"https://github.com/me/app/issues/3"}"#, 200)
+        let closed = try await client(.github).setIssueOpen("me/app", number: 3, open: false)
+        XCTAssertFalse(closed.isOpen)
+        XCTAssertEqual(recorder.last, "PATCH https://api.github.com/repos/me/app/issues/3 state=closed")
+
+        recorder.answer = (#"{"iid":4,"title":"T","state":"opened","web_url":"https://gitlab.com/g/a/-/issues/4","labels":["bug"]}"#, 200)
+        let reopened = try await client(.gitlab).setIssueOpen("g/a", number: 4, open: true)
+        XCTAssertEqual(reopened.labels.map(\.name), ["bug"])
+        XCTAssertEqual(recorder.last, "PUT https://gitlab.com/api/v4/projects/g%2Fa/issues/4 state_event=reopen")
+        _ = try await client(.gitlab).updateIssue("g/a", number: 4, body: "New")
+        XCTAssertEqual(recorder.last, "PUT https://gitlab.com/api/v4/projects/g%2Fa/issues/4 description=New")
+    }
+
+    func testRefusedChangesExplainWhy() async {
+        func failure(_ client: GitProviderClient) async -> GitProviderError? {
+            do { try await client.createTag("me/app", name: "v1", commit: "a"); return nil } catch { return error as? GitProviderError }
+        }
+        var error = await failure(client(.github, token: nil))
+        XCTAssertEqual(error, .signInRequired("github.com"))
+        XCTAssertTrue(recorder.requests.isEmpty)
+
+        recorder.answer = ("{}", 403)
+        error = await failure(client(.github))
+        XCTAssertEqual(error, .forbidden("github.com"))
+
+        recorder.answer = (#"{"message":"Reference already exists"}"#, 422)
+        error = await failure(client(.github))
+        XCTAssertEqual(error, .refused(host: "github.com", message: "Reference already exists"))
+    }
+}

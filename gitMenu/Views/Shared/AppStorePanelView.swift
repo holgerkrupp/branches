@@ -8,8 +8,26 @@ struct AppStorePanelView: View {
     let onEdit: () -> Void
 
     @Environment(\.openURL) private var openURL
+    @Environment(SubscriptionManager.self) private var subscriptionManager
 
     var body: some View {
+        if subscriptionManager.isAppLocked(mapping.appID, linked: releases.linkedApps) {
+            Section("App Store — \(mapping.appName)") {
+                LockedView(
+                    reason: .apps,
+                    chooseTitle: subscriptionManager.freeAppID == nil ? "Keep This App Free" : nil
+                ) {
+                    subscriptionManager.claimApp(mapping.appID)
+                }
+                Button("Edit Mapping…", action: onEdit)
+            }
+        } else {
+            details
+        }
+    }
+
+    @ViewBuilder
+    private var details: some View {
         let status = releases.status(for: repository)
 
         Section("App Store — \(mapping.appName)") {

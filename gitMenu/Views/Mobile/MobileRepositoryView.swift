@@ -4,7 +4,6 @@ import SwiftUI
 /// Overview, History and Issues of one repository, read from its Git server and App Store Connect.
 struct MobileRepositoryView: View {
     let releases: ReleaseStore
-    @Bindable var subscriptionManager: SubscriptionManager
     let repository: Repository
 
     @State private var mode = RepositoryDetailMode.overview
@@ -14,6 +13,8 @@ struct MobileRepositoryView: View {
     @State private var commits: [RemoteCommit] = []
     @State private var historyError: String?
     @State private var isLoadingHistory = false
+    @State private var newRef: NewRef?
+    @State private var showsRefs = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -88,33 +89,87 @@ struct MobileRepositoryView: View {
 
     private var history: some View {
         List {
-            if !subscriptionManager.canUseRemoteFeatures {
-                Button("Unlock Remote History") { _ = subscriptionManager.requestAccess(to: .browse) }
-            } else {
-                if !branches.isEmpty {
-                    Picker("Branch", selection: $branch) {
-                        ForEach(branches, id: \.self) { Text($0).tag($0) }
+            if !branches.isEmpty {
+                Picker("Branch", selection: $branch) {
+                    ForEach(branches, id: \.self) { Text($0).tag($0) }
+                }
+            }
+            if let historyError {
+                Label(historyError, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            }
+            if isLoadingHistory {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+            ForEach(commits) { commit in
+                commitRow(id: commit.sha, message: commit.subject, detail: "\(commit.author) · \(commit.day)")
+                    .contextMenu { refMenu(commit.sha) }
+                    .swipeActions {
+                        if canWrite {
+                            Button("Tag", systemImage: "tag") { newRef = NewRef(commit: commit.sha, isTag: true) }
+                        }
                     }
-                }
-                if let historyError {
-                    Label(historyError, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-                }
-                if isLoadingHistory {
-                    ProgressView().frame(maxWidth: .infinity)
-                }
-                ForEach(commits) { commit in
-                    commitRow(id: commit.sha, message: commit.subject, detail: "\(commit.author) · \(commit.day)")
-                }
             }
         }
         .listStyle(.plain)
+        .safeAreaInset(edge: .bottom) {
+            if canWrite {
+                Button("Tags and Branches…", systemImage: "tag") { showsRefs = true }
+                    .buttonStyle(.bordered)
+                    .padding(8)
+            }
+        }
+        .sheet(item: $newRef) { request in
+            if let remote {
+                NewRefSheet(
+                    commit: request.commit,
+                    isTag: request.isTag,
+                    suggestions: request.isTag ? releases.tagSuggestions(for: repository) : []
+                ) { name in
+                    try await releases.createRef(remote, name: name, commit: request.commit, isTag: request.isTag)
+                    await refsChanged()
+                }
+            }
+        }
+        .sheet(isPresented: $showsRefs) {
+            if let remote {
+                releases.refsSheet(for: remote, defaultBranch: repository.defaultBranchName) {
+                    Task { await refsChanged() }
+                }
+            }
+        }
         .refreshable { await loadCommits() }
-        .task(id: subscriptionManager.canUseRemoteFeatures) { await loadBranches() }
+        .task { await loadBranches() }
         .task(id: branch) { await loadCommits() }
     }
 
+    private var canWrite: Bool {
+        remote.map { releases.canWrite(to: $0.host) } ?? false
+    }
+
+    @ViewBuilder
+    private func refMenu(_ commit: String) -> some View {
+        if canWrite {
+            Button("Add Tag…", systemImage: "tag") { newRef = NewRef(commit: commit, isTag: true) }
+            Button("Create Branch Here…", systemImage: "arrow.triangle.branch") { newRef = NewRef(commit: commit, isTag: false) }
+        }
+    }
+
+    private func refsChanged() async {
+        let chosen = branch
+        branches = []
+        await loadBranches()
+        if branches.contains(chosen) { branch = chosen } else { branch = branches.first ?? "" }
+        await releases.updateUnshipped([repository])
+    }
+
+    private struct NewRef: Identifiable {
+        let commit: String
+        let isTag: Bool
+        var id: String { "\(isTag)-\(commit)" }
+    }
+
     private func loadBranches() async {
-        guard subscriptionManager.canUseRemoteFeatures, branches.isEmpty, let remote else { return }
+        guard branches.isEmpty, let remote else { return }
         do {
             var names = try await releases.remoteBranches(remote)
             var main = repository.defaultBranchName
@@ -132,7 +187,7 @@ struct MobileRepositoryView: View {
     }
 
     private func loadCommits() async {
-        guard subscriptionManager.canUseRemoteFeatures, !branch.isEmpty, let remote else { return }
+        guard !branch.isEmpty, let remote else { return }
         isLoadingHistory = true
         defer { isLoadingHistory = false }
         do {

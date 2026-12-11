@@ -56,12 +56,18 @@ nonisolated public enum GitProviderError: LocalizedError, Equatable {
     case unauthorized(String)
     case signInRequired(String)
     case server(status: Int, host: String)
+    /// The token does not allow this change.
+    case forbidden(String)
+    /// The server explains why it did not make a change.
+    case refused(host: String, message: String)
     case invalidResponse(String)
 
     public var errorDescription: String? {
         switch self {
         case let .unauthorized(host): return "\(host) rejected the access token."
-        case let .signInRequired(host): return "Sign in to \(host) in Settings to read this."
+        case let .signInRequired(host): return "Sign in to \(host) in Settings first."
+        case let .forbidden(host): return "Your token for \(host) does not allow this change. Create one with write access in Settings."
+        case let .refused(host, message): return "\(host) refused the change: \(message)"
         case .server(404, _): return "Not found. For a private repository, sign in with a token that may read it."
         case let .server(403, host), let .server(429, host):
             return "\(host) refused the request: the rate limit is reached, or the token may not read this."
@@ -72,7 +78,7 @@ nonisolated public enum GitProviderError: LocalizedError, Equatable {
     }
 }
 
-/// The read-only calls the app needs, the same for every kind of server.
+/// The calls the app needs, the same for every kind of server.
 nonisolated public struct GitProviderClient: Sendable {
     public let host: GitHost
     /// Without a token only public data is readable, with a low rate limit.
@@ -102,9 +108,10 @@ nonisolated public struct GitProviderClient: Sendable {
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
-    private func get<T: Decodable>(_ path: String, as type: T.Type) async throws -> T {
+    private func request(_ method: String, _ path: String, body: [String: String]? = nil) throws -> URLRequest {
         guard let url = URL(string: host.apiURL + path) else { throw GitProviderError.invalidResponse(host.name) }
         var request = URLRequest(url: url)
+        request.httpMethod = method
         if let token {
             switch kind {
             case .github: request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -113,11 +120,42 @@ nonisolated public struct GitProviderClient: Sendable {
             }
         }
         request.setValue(kind == .github ? "application/vnd.github+json" : "application/json", forHTTPHeaderField: "Accept")
-        let (data, status) = try await transport.send(request)
+        if let body {
+            request.httpBody = try JSONEncoder().encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return request
+    }
+
+    private func get<T: Decodable>(_ path: String, as type: T.Type) async throws -> T {
+        let (data, status) = try await transport.send(try request("GET", path))
         if status == 401 { throw token == nil ? GitProviderError.signInRequired(host.name) : .unauthorized(host.name) }
         guard status == 200 else { throw GitProviderError.server(status: status, host: host.name) }
+        return try decode(data, as: type)
+    }
+
+    private func decode<T: Decodable>(_ data: Data, as type: T.Type) throws -> T {
         guard let value = try? JSONDecoder().decode(T.self, from: data) else { throw GitProviderError.invalidResponse(host.name) }
         return value
+    }
+
+    /// Every change needs a token with write access.
+    @discardableResult
+    private func send(_ method: String, _ path: String, body: [String: String]? = nil) async throws -> Data {
+        guard token != nil else { throw GitProviderError.signInRequired(host.name) }
+        let (data, status) = try await transport.send(try request(method, path, body: body))
+        switch status {
+        case 200..<300: return data
+        case 401: throw GitProviderError.unauthorized(host.name)
+        // GitHub hides what a token may not change behind "not found".
+        case 403, 404: throw GitProviderError.forbidden(host.name)
+        default:
+            struct Failure: Decodable { let message: String }
+            if let failure = try? JSONDecoder().decode(Failure.self, from: data) {
+                throw GitProviderError.refused(host: host.name, message: failure.message)
+            }
+            throw GitProviderError.server(status: status, host: host.name)
+        }
     }
 
     /// Follows pages until one is empty; servers may return fewer than asked for.
@@ -342,23 +380,153 @@ nonisolated public struct GitProviderClient: Sendable {
         case .gitea: query = "state=\(open ? "open" : "closed")&type=issues"
         }
         return try await pages("\(repositoryPath(path))/issues?\(query)", of: IssueDTO.self, maximum: maximumPages)
-            .compactMap { dto -> RemoteIssue? in
-                guard dto.pull_request == nil, let number = dto.iid ?? dto.number,
-                      let address = (dto.web_url ?? dto.html_url).flatMap(URL.init(string:)) else { return nil }
-                return RemoteIssue(
-                    number: number,
-                    title: dto.title,
-                    isOpen: dto.state != "closed",
-                    body: dto.description ?? dto.body ?? "",
-                    author: (dto.author ?? dto.user)?.name ?? "Unknown",
-                    labels: (dto.labels ?? []).map { RemoteIssue.Label(name: $0.name, color: ($0.color ?? "").replacingOccurrences(of: "#", with: "")) },
-                    commentCount: dto.user_notes_count ?? dto.comments ?? 0,
-                    created: Self.date(dto.created_at),
-                    updated: Self.date(dto.updated_at),
-                    webURL: address
-                )
-            }
+            .compactMap(issue)
             .sorted { ($0.updated ?? .distantPast) > ($1.updated ?? .distantPast) }
+    }
+
+    private func issue(_ dto: IssueDTO) -> RemoteIssue? {
+        guard dto.pull_request == nil, let number = dto.iid ?? dto.number,
+              let address = (dto.web_url ?? dto.html_url).flatMap(URL.init(string:)) else { return nil }
+        return RemoteIssue(
+            number: number,
+            title: dto.title,
+            isOpen: dto.state != "closed",
+            body: dto.description ?? dto.body ?? "",
+            author: (dto.author ?? dto.user)?.name ?? "Unknown",
+            labels: (dto.labels ?? []).map { RemoteIssue.Label(name: $0.name, color: ($0.color ?? "").replacingOccurrences(of: "#", with: "")) },
+            commentCount: dto.user_notes_count ?? dto.comments ?? 0,
+            created: Self.date(dto.created_at),
+            updated: Self.date(dto.updated_at),
+            webURL: address
+        )
+    }
+
+    // MARK: Changing issues
+
+    private func changedIssue(_ data: Data) throws -> RemoteIssue {
+        // GitLab answers with label names only.
+        struct Plain: Decodable {
+            let number: Int?
+            let iid: Int?
+            let title: String
+            let state: String
+            let body: String?
+            let description: String?
+            let user: Person?
+            let author: Person?
+            let user_notes_count: Int?
+            let comments: Int?
+            let created_at: String?
+            let updated_at: String?
+            let html_url: String?
+            let web_url: String?
+        }
+        if let full = try? JSONDecoder().decode(IssueDTO.self, from: data), let issue = issue(full) { return issue }
+        let dto = try decode(data, as: Plain.self)
+        let labels = (try? JSONDecoder().decode(LabelNames.self, from: data))?.labels ?? []
+        guard let number = dto.iid ?? dto.number, let address = (dto.web_url ?? dto.html_url).flatMap(URL.init(string:)) else {
+            throw GitProviderError.invalidResponse(host.name)
+        }
+        return RemoteIssue(
+            number: number, title: dto.title, isOpen: dto.state != "closed",
+            body: dto.description ?? dto.body ?? "", author: (dto.author ?? dto.user)?.name ?? "Unknown",
+            labels: labels.map { RemoteIssue.Label(name: $0, color: "") },
+            commentCount: dto.user_notes_count ?? dto.comments ?? 0,
+            created: Self.date(dto.created_at), updated: Self.date(dto.updated_at), webURL: address
+        )
+    }
+
+    private struct LabelNames: Decodable { let labels: [String] }
+
+    private var textField: String { kind == .gitlab ? "description" : "body" }
+    private var updateMethod: String { kind == .gitlab ? "PUT" : "PATCH" }
+
+    public func createIssue(_ path: String, title: String, body: String) async throws -> RemoteIssue {
+        try changedIssue(try await send("POST", "\(repositoryPath(path))/issues", body: ["title": title, textField: body]))
+    }
+
+    /// `nil` keeps what the server has, so parallel edits of the other field survive.
+    public func updateIssue(_ path: String, number: Int, title: String? = nil, body: String? = nil) async throws -> RemoteIssue {
+        var fields: [String: String] = [:]
+        if let title { fields["title"] = title }
+        if let body { fields[textField] = body }
+        return try changedIssue(try await send(updateMethod, "\(repositoryPath(path))/issues/\(number)", body: fields))
+    }
+
+    public func setIssueOpen(_ path: String, number: Int, open: Bool) async throws -> RemoteIssue {
+        let fields = kind == .gitlab
+            ? ["state_event": open ? "reopen" : "close"]
+            : ["state": open ? "open" : "closed"]
+        return try changedIssue(try await send(updateMethod, "\(repositoryPath(path))/issues/\(number)", body: fields))
+    }
+
+    public func addComment(_ path: String, issue: Int, body: String) async throws {
+        let collection = kind == .gitlab ? "notes" : "comments"
+        try await send("POST", "\(repositoryPath(path))/issues/\(issue)/\(collection)", body: ["body": body])
+    }
+
+    // MARK: - Project files
+
+    /// The contents of the Xcode project files on `branch`.
+    public func projectFiles(_ path: String, branch: String) async throws -> [String] {
+        struct Entry: Decodable { let path: String; let type: String; let sha: String?; let id: String? }
+        struct Tree: Decodable { let tree: [Entry] }
+        struct Blob: Decodable { let content: String }
+        let reference = Self.encode(branch, allowing: "")
+        let entries = kind == .gitlab
+            ? try await pages("\(repositoryPath(path))/repository/tree?recursive=true&ref=\(reference)", of: Entry.self, maximum: 20)
+            : try await get("\(repositoryPath(path))/git/trees/\(reference)?recursive=\(kind == .github ? "1" : "true")", as: Tree.self).tree
+        let files = Dictionary(entries.filter { $0.type == "blob" }.compactMap { entry in
+            (entry.sha ?? entry.id).map { (entry.path, $0) }
+        }, uniquingKeysWith: { first, _ in first })
+
+        var result: [String] = []
+        let blobs = kind == .gitlab ? "repository/blobs" : "git/blobs"
+        for file in XcodeProjectScanner.choose(Array(files.keys)) {
+            guard let id = files[file] else { continue }
+            let blob = try await get("\(repositoryPath(path))/\(blobs)/\(id)", as: Blob.self)
+            if let data = Data(base64Encoded: blob.content, options: .ignoreUnknownCharacters) {
+                result.append(String(decoding: data, as: UTF8.self))
+            }
+        }
+        return result
+    }
+
+    // MARK: - Tags and branches
+
+    public func tags(_ path: String, maximumPages: Int = 5) async throws -> [String] {
+        struct Tag: Decodable { let name: String }
+        return try await pages("\(repositoryPath(path))\(repositoryHistory)/tags", of: Tag.self, maximum: maximumPages).map(\.name)
+    }
+
+    /// A lightweight tag.
+    public func createTag(_ path: String, name: String, commit: String) async throws {
+        switch kind {
+        case .github: try await send("POST", "\(repositoryPath(path))/git/refs", body: ["ref": "refs/tags/" + name, "sha": commit])
+        case .gitlab: try await send("POST", "\(repositoryPath(path))/repository/tags", body: ["tag_name": name, "ref": commit])
+        case .gitea: try await send("POST", "\(repositoryPath(path))/tags", body: ["tag_name": name, "target": commit])
+        }
+    }
+
+    public func createBranch(_ path: String, name: String, commit: String) async throws {
+        switch kind {
+        case .github: try await send("POST", "\(repositoryPath(path))/git/refs", body: ["ref": "refs/heads/" + name, "sha": commit])
+        case .gitlab: try await send("POST", "\(repositoryPath(path))/repository/branches", body: ["branch": name, "ref": commit])
+        case .gitea: try await send("POST", "\(repositoryPath(path))/branches", body: ["new_branch_name": name, "old_ref_name": commit])
+        }
+    }
+
+    public func deleteTag(_ path: String, name: String) async throws {
+        try await send("DELETE", refPath(path, name, github: "git/refs/tags", other: "tags"))
+    }
+
+    public func deleteBranch(_ path: String, name: String) async throws {
+        try await send("DELETE", refPath(path, name, github: "git/refs/heads", other: "branches"))
+    }
+
+    private func refPath(_ path: String, _ name: String, github: String, other: String) -> String {
+        let collection = kind == .github ? github : other
+        return "\(repositoryPath(path))\(repositoryHistory)/\(collection)/\(Self.encode(name, allowing: kind == .gitlab ? "" : "/"))"
     }
 
     public func comments(_ path: String, issue: Int) async throws -> [RemoteComment] {

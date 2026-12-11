@@ -1,3 +1,3 @@
 A lightweight Git client for the menu bar.
 
-Open local repositories for free, inspect commit history, commit working-tree changes, and manage branches from the menu bar. Remote browsing, clone, pull, and push are unlocked through a subscription with a free trial.
+Open local repositories for free, inspect commit history, commit working-tree changes, and manage branches from the menu bar. The free version also includes one hosted repository added from a URL or Git account and one linked App Store app, both fixed once chosen; a subscription removes both limits. With a token that has write access you can create and delete tags and branches and create, edit, comment on, close and reopen issues on GitHub, GitLab, Codeberg and self-hosted servers.

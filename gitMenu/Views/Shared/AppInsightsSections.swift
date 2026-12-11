@@ -5,8 +5,10 @@ struct AppInsightsSections: View {
     let releases: ReleaseStore
     let appID: String
 
+    @Environment(SubscriptionManager.self) private var subscriptionManager
+
     var body: some View {
-        if releases.hasAppStoreCredentials {
+        if releases.hasAppStoreCredentials, !subscriptionManager.isAppLocked(appID, linked: releases.linkedApps) {
             if let app = releases.apps.first(where: { $0.id == appID }), app.sku != nil {
                 PerformanceSection(releases: releases, app: app).id(app.id)
                 ReviewsSection(releases: releases, app: app).id("reviews-" + app.id)

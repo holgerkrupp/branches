@@ -8,7 +8,27 @@ struct RepositoryDetailView: View {
     let repository: Repository
 
     var body: some View {
+        if store.isLocked(repository) {
+            LockedView(
+                reason: .repositories,
+                chooseTitle: subscriptionManager.freeRepositoryKey == nil ? "Keep This Repository Free" : nil
+            ) {
+                subscriptionManager.claimRepository(repository.stableKey)
+            }
+            .padding(30)
+            .frame(maxWidth: 480, maxHeight: .infinity)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
+            if store.loadingIDs.contains(repository.id) {
+                ProgressView("Fetching history…")
+                    .controlSize(.small)
+                    .padding(.top, 8)
+            }
             HStack(spacing: 12) {
                 Picker("View", selection: Binding(get: { mode }, set: { store.detailMode = $0 })) {
                     ForEach(RepositoryDetailMode.allCases.filter { $0 != .issues || remote != nil }) { mode in

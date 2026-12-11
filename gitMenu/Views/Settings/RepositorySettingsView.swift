@@ -59,10 +59,7 @@ struct RepositorySettingsView: View {
                         tags(remote)
                         Spacer()
                         Button("Add") { store.addRemoteRepository(from: remote.cloneURL) }
-                            .disabled(!subscriptionManager.canUseRemoteFeatures || store.isImportingRepository)
-                            .help(subscriptionManager.canUseRemoteFeatures
-                                  ? "Browse this repository"
-                                  : "Remote browsing needs Remote Git Pro")
+                            .help("Browse this repository")
                     }
                 }
             }

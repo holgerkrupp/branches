@@ -104,25 +104,26 @@ private struct GitHostSettingsSection: View {
         switch host.kind {
         case .github:
             return host.name == "github.com"
-                ? [("Metadata", "Read-only"), ("Contents", "Read-only"), ("Issues", "Read-only")]
+                ? [("Metadata", "Read-only"), ("Contents", "Read and write"), ("Issues", "Read and write")]
                 : [("Scope", "repo")]
         case .gitlab:
-            return [("Scope", "read_api")]
+            return [("Scope", "api")]
         case .gitea:
-            return [("user", "Read"), ("repository", "Read"), ("issue", "Read")]
+            return [("user", "Read"), ("repository", "Read and write"), ("issue", "Read and write")]
         }
     }
 
     private var note: String {
+        let access = "Write access is for tags, branches and issues. A read-only token still shows everything."
         switch host.kind {
         case .github:
             return host.name == "github.com"
-                ? "The first link fills in these permissions; GitHub adds Metadata by itself. A fine-grained token covers one owner. A classic token with the “repo” scope also reaches organizations, but grants write access, which Branches does not use."
-                : "The “repo” scope also grants write access, which Branches does not use."
+                ? "The first link fills in these permissions; GitHub adds Metadata by itself. A fine-grained token covers one owner; a classic token with the “repo” scope also reaches organizations. " + access
+                : access
         case .gitlab:
-            return "The link fills in the name and scope."
+            return "The link fills in the name and scope. For read-only access, choose read_api instead. " + access
         case .gitea:
-            return "Under Generate New Token, set these three permissions to Read."
+            return "Under Generate New Token, set these permissions. " + access
         }
     }
 

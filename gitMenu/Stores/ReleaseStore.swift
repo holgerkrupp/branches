@@ -43,7 +43,11 @@ final class ReleaseStore {
     private var state: State
     private(set) var unshipped: [String: [AppStorePlatform: UnshippedState]] = [:]
     private(set) var errors: [String: String] = [:]
-    private(set) var isSyncing = false
+    var isSyncing: Bool { syncCount > 0 }
+    private var syncCount = 0
+    private(set) var isLinking = false
+    /// What "Link All" did, shown until dismissed.
+    var linkReport: String?
     /// Fetched issue lists, keyed by repository and state, so switching tabs is instant.
     private(set) var issueLists: [String: [RemoteIssue]] = [:]
     /// Status of apps without a repository, fetched when one is opened.
@@ -52,6 +56,15 @@ final class ReleaseStore {
     private(set) var hostErrors: [String: String] = [:]
     /// Repositories added on any of the user's Macs.
     private(set) var libraryEntries: [LibraryEntry] = []
+
+    /// Keys of the repositories open on this Mac.
+    private(set) var openKeys: Set<String> = []
+
+    /// App IDs by repository, for repositories that still exist; the free version counts these.
+    var linkedApps: [String: String] {
+        let known = openKeys.union(libraryEntries.map(\.key))
+        return state.mappings.filter { known.contains($0.key) }.mapValues(\.appID)
+    }
 
     /// Sales, ratings and reviews.
     let insights: InsightsStore
@@ -124,6 +137,7 @@ final class ReleaseStore {
     /// Moves settings saved under folder paths to portable keys, and lists the
     /// repositories of earlier versions in the library once.
     func adopt(_ repositories: [Repository]) {
+        openKeys = Set(repositories.map(\.stableKey))
         for repository in repositories where repository.stableKey != repository.pathKey {
             let old = repository.pathKey, new = repository.stableKey
             guard state.mappings[old] != nil || state.hidden.contains(old) || groups.contains(where: { $0.members.contains(old) })
@@ -386,6 +400,63 @@ final class ReleaseStore {
         try await client(ref.host).comments(ref.path, issue: issue)
     }
 
+    // MARK: - Changes on the server
+
+    func canWrite(to host: GitHost) -> Bool { login(for: host) != nil }
+
+    /// Moves a changed issue into the right list.
+    private func apply(_ issue: RemoteIssue, to ref: RemoteRef) {
+        for open in [true, false] {
+            let key = "\(ref.id)|\(open)"
+            guard var list = issueLists[key] else { continue }
+            list.removeAll { $0.number == issue.number }
+            if issue.isOpen == open { list.insert(issue, at: 0) }
+            issueLists[key] = list
+        }
+    }
+
+    func createIssue(_ ref: RemoteRef, title: String, body: String) async throws -> RemoteIssue {
+        let issue = try await client(ref.host).createIssue(ref.path, title: title, body: body)
+        apply(issue, to: ref)
+        return issue
+    }
+
+    func updateIssue(_ ref: RemoteRef, number: Int, title: String?, body: String?) async throws -> RemoteIssue {
+        let issue = try await client(ref.host).updateIssue(ref.path, number: number, title: title, body: body)
+        apply(issue, to: ref)
+        return issue
+    }
+
+    func setIssueOpen(_ ref: RemoteRef, number: Int, open: Bool) async throws -> RemoteIssue {
+        let issue = try await client(ref.host).setIssueOpen(ref.path, number: number, open: open)
+        apply(issue, to: ref)
+        return issue
+    }
+
+    func addComment(_ ref: RemoteRef, issue: Int, body: String) async throws {
+        try await client(ref.host).addComment(ref.path, issue: issue, body: body)
+    }
+
+    func remoteTags(_ ref: RemoteRef) async throws -> [String] {
+        try await client(ref.host).tags(ref.path)
+    }
+
+    func createRef(_ ref: RemoteRef, name: String, commit: String, isTag: Bool) async throws {
+        if isTag {
+            try await client(ref.host).createTag(ref.path, name: name, commit: commit)
+        } else {
+            try await client(ref.host).createBranch(ref.path, name: name, commit: commit)
+        }
+    }
+
+    func deleteRef(_ ref: RemoteRef, name: String, isTag: Bool) async throws {
+        if isTag {
+            try await client(ref.host).deleteTag(ref.path, name: name)
+        } else {
+            try await client(ref.host).deleteBranch(ref.path, name: name)
+        }
+    }
+
     // MARK: - App Store Connect
 
     var hasAppStoreCredentials: Bool { appStoreKey != nil }
@@ -485,6 +556,100 @@ final class ReleaseStore {
         if mapping != nil { await synchronize([repository]) }
     }
 
+    // MARK: - Linking by bundle identifier
+
+    /// The App Store apps whose bundle identifier a repository's Xcode projects use.
+    func detectedApps(for repository: Repository) async -> [AppStoreApp] {
+        guard hasAppStoreCredentials else { return [] }
+        if apps.isEmpty { try? await loadApps() }
+        guard !apps.isEmpty else { return [] }
+
+        var identifiers: Set<String> = []
+        #if os(macOS)
+        let reference = repository.source.isRemote
+            ? "refs/remotes/origin/" + (repository.defaultBranchName ?? "main")
+            : "HEAD"
+        identifiers = await XcodeProjectScanner.identifiers(at: repository.url, reference: reference)
+        #else
+        if let ref = remoteRef(repository) {
+            let client = client(ref.host)
+            var branch = repository.defaultBranchName
+            if branch == nil { branch = try? await client.repository(ref.path).defaultBranch }
+            if let branch, let files = try? await client.projectFiles(ref.path, branch: branch) {
+                identifiers = files.reduce(into: []) { $0.formUnion(XcodeProjectScanner.identifiers(in: $1)) }
+            }
+        }
+        #endif
+        return XcodeProjectScanner.matches(identifiers, in: apps)
+    }
+
+    struct LinkResult {
+        var linked: [(repository: String, app: String)] = []
+        /// Several apps fit, or the plan leaves the choice to the user.
+        var undecided: [(repository: String, apps: String)] = []
+        var unmatched = 0
+
+        var summary: String {
+            var lines: [String] = []
+            if !linked.isEmpty {
+                lines.append("Linked:\n" + linked.map { "\($0.repository) → \($0.app)" }.joined(separator: "\n"))
+            }
+            if !undecided.isEmpty {
+                lines.append("Link these yourself:\n" + undecided.map { "\($0.repository): \($0.apps)" }.joined(separator: "\n"))
+            }
+            if unmatched > 0 {
+                lines.append("No matching app found for \(unmatched) \(unmatched == 1 ? "repository" : "repositories").")
+            }
+            return lines.isEmpty ? "Every repository is already linked." : lines.joined(separator: "\n\n")
+        }
+    }
+
+    /// Links the unlinked repositories to the one app their project belongs to.
+    /// Existing links stay. `allows` keeps to the limits of the plan.
+    @discardableResult
+    func linkApps(_ repositories: [Repository], allows: (_ key: String, _ appID: String) -> Bool) async -> LinkResult {
+        var result = LinkResult()
+        var linked: [Repository] = []
+        for repository in repositories where mapping(for: repository) == nil {
+            let found = await detectedApps(for: repository)
+            // Linked by hand while the project was read.
+            guard mapping(for: repository) == nil else { continue }
+            let key = repository.stableKey
+            if found.count == 1, let app = found.first, allows(key, app.id) {
+                let mapping = AppStoreMapping(appID: app.id, appName: app.name)
+                state.mappings[key] = mapping
+                library?.setMapping(mapping, for: key)
+                save()
+                linked.append(repository)
+                result.linked.append((repository.name, app.name))
+            } else if !found.isEmpty {
+                result.undecided.append((repository.name, found.map(\.name).joined(separator: ", ")))
+            } else {
+                result.unmatched += 1
+            }
+        }
+        if !linked.isEmpty { await synchronize(linked) }
+        return result
+    }
+
+    /// The menu action: links what it can and reports it.
+    func linkAll(_ repositories: [Repository], allows: (_ key: String, _ appID: String) -> Bool) async {
+        guard !isLinking else { return }
+        guard hasAppStoreCredentials else {
+            linkReport = "Add an App Store Connect API key in Settings first."
+            return
+        }
+        isLinking = true
+        defer { isLinking = false }
+        do {
+            try await loadApps()
+        } catch {
+            linkReport = error.localizedDescription
+            return
+        }
+        linkReport = await linkApps(repositories, allows: allows).summary
+    }
+
     /// Fetches the status of the linked repositories among `repositories`.
     func synchronize(_ repositories: [Repository]) async {
         let mappings = Dictionary(repositories.compactMap { repository in
@@ -492,8 +657,8 @@ final class ReleaseStore {
         }, uniquingKeysWith: { first, _ in first })
         guard !mappings.isEmpty, let client = appStoreClient else { return }
 
-        isSyncing = true
-        defer { isSyncing = false }
+        syncCount += 1
+        defer { syncCount -= 1 }
         let result = await ReleaseSynchronizer(client: client).synchronize(mappings, previous: state.statuses)
 
         for (key, status) in result.statuses where state.mappings[key]?.appID == status.appID {

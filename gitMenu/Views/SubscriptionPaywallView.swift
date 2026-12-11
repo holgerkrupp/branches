@@ -1,171 +1,196 @@
 import StoreKit
 import SwiftUI
 
+/// Laid out like the paywalls of the sibling apps, with what a subscription has to show.
 struct SubscriptionPaywallView: View {
     @Bindable var subscriptionManager: SubscriptionManager
     @Environment(\.dismiss) private var dismiss
 
-    private var trialDays: Int {
-        Int(SubscriptionManager.trialDuration / 86_400)
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 44))
+                    .foregroundStyle(.tint)
+                    .symbolRenderingMode(.hierarchical)
+                    .padding(.top, 28)
+
+                Text("Unlock Branches Pro")
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+
+                Text(subtitle)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 340)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    feature(
+                        "infinity", "Unlimited hosted repositories",
+                        "From GitHub, GitLab, Codeberg, your own server or any Git URL.")
+                    feature(
+                        "app.badge", "Every App Store app",
+                        "Release status, unshipped commits, sales and reviews.")
+                    feature(
+                        "checkmark.icloud", "Available on your devices",
+                        "Restore Pro with the same Apple Account.")
+                    feature(
+                        "arrow.triangle.2.circlepath", "Cancel anytime",
+                        "Manage the subscription in your App Store account.")
+                }
+                .frame(maxWidth: 340, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Always free", systemImage: "checkmark.circle")
+                        .font(.caption.weight(.medium))
+                    Text(alwaysFree)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: 340, alignment: .leading)
+
+                if let message = subscriptionManager.purchaseErrorMessage, !message.isEmpty {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 340)
+                }
+
+                VStack(spacing: 8) {
+                    purchaseButtons
+
+                    Button("Restore Purchases") {
+                        Task { await subscriptionManager.restorePurchases() }
+                    }
+                    #if os(macOS)
+                    .buttonStyle(.link)
+                    #endif
+                    .disabled(subscriptionManager.isProcessingPurchase)
+
+                    Button("Not Now") {
+                        subscriptionManager.dismissPaywall()
+                        dismiss()
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                    .padding(.top, 2)
+                }
+
+                VStack(spacing: 6) {
+                    Text("Subscriptions renew automatically at the price shown until cancelled in your App Store account settings.")
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 12) {
+                        Link("Privacy Policy", destination: Self.privacyPolicyURL)
+                        Link("Terms of Use (EULA)", destination: Self.termsOfUseURL)
+                    }
+                }
+                .font(.caption2)
+                .frame(maxWidth: 340)
+                .padding(.bottom, 24)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        #if os(macOS)
+        .frame(width: 420)
+        .frame(minHeight: 620)
+        #else
+        .padding(.horizontal, 24)
+        .frame(maxWidth: 420)
+        #endif
+        .task {
+            if subscriptionManager.products.isEmpty && !subscriptionManager.isLoadingProducts {
+                await subscriptionManager.refreshProducts()
+            }
+        }
+        .onChange(of: subscriptionManager.isUnlimited) { _, unlimited in
+            if unlimited { dismiss() }
+        }
     }
 
-    var body: some View {
+    private var subtitle: String {
+        switch subscriptionManager.paywallReason {
+        case .repositories: "Your first hosted repository is free. Add more by unlocking Pro."
+        case .apps: "Your first linked App Store app is free. Follow more apps by unlocking Pro."
+        case nil: "Use every hosted repository and every App Store app."
+        }
+    }
+
+    private var alwaysFree: String {
         #if os(macOS)
-        content.frame(width: 430)
+        "All folders on this Mac, and the first hosted repository and App Store app you choose, remain available without Pro."
         #else
-        ScrollView { content }
+        "The first hosted repository and App Store app you choose remain available without Pro."
         #endif
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Remote Git Pro")
-                    .font(.system(size: 26, weight: .bold))
-
-                Text(subscriptionManager.paywallFeature?.title ?? "Unlock Remote Git Features")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                Text(subscriptionManager.accessDescription)
-                    .font(.system(size: 13.5))
+    @ViewBuilder
+    private var purchaseButtons: some View {
+        if subscriptionManager.products.isEmpty {
+            purchaseButton(subscriptionManager.isLoadingProducts ? "Loading…" : "Subscribe") {}
+                .disabled(true)
+            if !subscriptionManager.isLoadingProducts {
+                Text("The subscription is not available right now. Please try again later.")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
-
-            VStack(alignment: .leading, spacing: 10) {
-                #if os(macOS)
-                paywallFeatureRow(
-                    title: "Browse remote repos",
-                    detail: "Inspect hosted repositories without cloning."
-                )
-                paywallFeatureRow(
-                    title: "Clone and sync",
-                    detail: "Clone repositories, then pull and push from the menu bar."
-                )
-                paywallFeatureRow(
-                    title: "Local stays free",
-                    detail: "Opening, refreshing, committing, branching, and local history stay unlocked."
-                )
-                #else
-                paywallFeatureRow(
-                    title: "Add hosted repositories",
-                    detail: "Add repositories from your account to this device."
-                )
-                paywallFeatureRow(
-                    title: "Remote history",
-                    detail: "Browse branches and commits without a local copy."
-                )
-                #endif
-            }
-
-            if let feature = subscriptionManager.paywallFeature {
-                Text(feature.summary)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.05))
-                    )
-            }
-
-            if let message = subscriptionManager.purchaseErrorMessage, !message.isEmpty {
-                Text(message)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.red)
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                if !subscriptionManager.hasStartedTrial {
-                    Button("Accept \(trialDays) Days Free") {
-                        subscriptionManager.startTrial()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+        } else {
+            ForEach(subscriptionManager.products, id: \.id) { product in
+                let offer = subscriptionManager.introEligible.contains(product.id)
+                    ? Self.trialDescription(for: product) : nil
+                purchaseButton(offer == nil ? "Subscribe for \(Self.priceDescription(for: product))" : "Start Free Trial") {
+                    Task { await subscriptionManager.purchase(product) }
                 }
-
-                if subscriptionManager.isLoadingProducts {
-                    ProgressView("Loading subscription options…")
-                        .controlSize(.small)
-                } else if subscriptionManager.products.isEmpty {
-                    Text("No App Store subscription products are available yet. Add your remote subscription product ID in `SubscriptionManager` and configure it in App Store Connect.")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(subscriptionManager.products, id: \.id) { product in
-                        Button {
-                            Task {
-                                await subscriptionManager.purchase(product)
-                            }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(product.displayName)
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                Text(Self.priceDescription(for: product))
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(.secondary)
-                                if !subscriptionManager.hasStartedTrial {
-                                    Text("\(trialDays) days free trial available before first charge.")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.white.opacity(0.05))
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(subscriptionManager.isProcessingPurchase)
-                    }
-                }
-            }
-
-            Text("Subscriptions renew automatically at the price shown until cancelled in your App Store account settings.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 12) {
-                Link("Privacy Policy", destination: Self.privacyPolicyURL)
-                Link("Terms of Use (EULA)", destination: Self.termsOfUseURL)
-            }
-            .font(.system(size: 11.5))
-
-            HStack {
-                /*
-                Button("Restore Purchases") {
-                    Task {
-                        await subscriptionManager.restorePurchases()
-                    }
-                }
-                .buttonStyle(.plain)
                 .disabled(subscriptionManager.isProcessingPurchase)
-
-                Button("Manage Subscriptions") {
-                    subscriptionManager.openManageSubscriptions()
+                if let offer {
+                    Text("\(offer) Then \(Self.priceDescription(for: product)).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 340)
                 }
-                .buttonStyle(.plain)
-*/
-                Spacer()
-
-                Button("Not Now") {
-                    subscriptionManager.dismissPaywall()
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
             }
-            .font(.system(size: 12.5, weight: .medium))
         }
-        .padding(22)
+    }
+
+    private func purchaseButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Group {
+                if subscriptionManager.isProcessingPurchase {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text(title)
+                }
+            }
+            .frame(maxWidth: 260)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
     }
 
     static let privacyPolicyURL = URL(string: "https://extremelysuccessfulapps.com/privacy.txt")!
     static let termsOfUseURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
+
+    /// Only what the App Store actually offers for this product.
+    private static func trialDescription(for product: Product) -> String? {
+        guard let offer = product.subscription?.introductoryOffer, offer.paymentMode == .freeTrial else { return nil }
+        let count = offer.period.value * offer.periodCount
+        let unit: String
+        switch offer.period.unit {
+        case .day: unit = "day"
+        case .week: unit = "week"
+        case .month: unit = "month"
+        case .year: unit = "year"
+        @unknown default: return nil
+        }
+        return "Free for \(count) \(unit)\(count == 1 ? "" : "s")."
+    }
 
     private static func priceDescription(for product: Product) -> String {
         guard let period = product.subscription?.subscriptionPeriod else {
@@ -182,19 +207,17 @@ struct SubscriptionPaywallView: View {
         return "\(product.displayPrice) per \(unit)"
     }
 
-    private func paywallFeatureRow(title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(GitLaneColor.main.color)
-                .font(.system(size: 14, weight: .semibold))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13.5, weight: .semibold))
-
+    private func feature(_ icon: String, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .frame(width: 24)
+                .foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).fontWeight(.medium)
                 Text(detail)
-                    .font(.system(size: 12.5))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

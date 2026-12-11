@@ -8,6 +8,8 @@ nonisolated protocol GitServiceProtocol: Sendable {
     func openRemoteRepository(from remoteURL: String, selectedBranch: String?) throws -> Repository
     /// Opens a previously fetched remote repository without touching the network.
     func openCachedRemoteRepository(from remoteURL: String) throws -> Repository
+    /// The repository as it is listed before its history has been fetched. Runs no Git.
+    func placeholderRepository(for remoteURL: String) throws -> Repository
     func cloneRepository(from remoteURL: String, into parentURL: URL) throws -> Repository
     func refreshRepository(_ repository: Repository, selectedBranch: String?) throws -> Repository
     func refreshSignature(for repository: Repository) throws -> String?
@@ -21,6 +23,8 @@ nonisolated protocol GitServiceProtocol: Sendable {
     func createBranch(named branch: String, from commitID: String, in repository: Repository) throws -> Repository
     func createTag(named tag: String, at commitID: String, push: Bool, in repository: Repository) throws -> Repository
     func tagNames(in repository: Repository) -> Set<String>
+    func deleteTag(named tag: String, onRemote: Bool, in repository: Repository) throws -> Repository
+    func deleteBranch(named branch: String, in repository: Repository) throws -> Repository
     func pullRequestURL(for repository: Repository, sourceBranch: String) -> URL?
 }
 
@@ -87,6 +91,26 @@ extension GitService {
             updatedText: "Fetched just now",
             branchReferenceNamespace: "refs/remotes/origin",
             defaultBranchName: defaultBranchName
+        )
+    }
+
+    func placeholderRepository(for remoteURL: String) throws -> Repository {
+        let normalizedURL = try normalizedRemoteURL(remoteURL)
+        let name = try repositoryName(from: normalizedURL)
+        let cacheURL = try remoteCacheRootURL()
+            .appendingPathComponent(remoteCacheFolderName(for: normalizedURL), isDirectory: true)
+
+        return Repository(
+            source: .remote(remoteURL: normalizedURL),
+            url: cacheURL,
+            name: name,
+            path: displayPath(forRemoteURL: normalizedURL),
+            icon: .symbol("network", .main),
+            branches: [],
+            commits: [],
+            originWebURL: webURL(from: normalizedURL),
+            hasRemote: true,
+            updatedText: "Not fetched yet"
         )
     }
 
@@ -344,6 +368,31 @@ extension GitService {
             }
         }
 
+        return try openRepository(at: repository.url, selectedBranch: nil)
+    }
+
+    func deleteTag(named tag: String, onRemote: Bool, in repository: Repository) throws -> Repository {
+        guard !repository.source.isRemote else {
+            throw GitServiceError.readOnlyRepository
+        }
+
+        // The remote goes first, so a failure keeps the local tag to try again.
+        if onRemote {
+            let branch = repository.currentBranchName ?? repository.defaultBranchName ?? "main"
+            let remote = try preferredPushRemote(in: repository, branch: branch)
+            _ = try runGit(["push", remote, "--delete", "refs/tags/\(tag)"], in: repository.url, environment: remoteCommandEnvironment)
+        }
+        _ = try runGit(["tag", "--delete", "--", tag], in: repository.url)
+        return try openRepository(at: repository.url, selectedBranch: nil)
+    }
+
+    /// Git refuses to delete a branch whose commits would be lost.
+    func deleteBranch(named branch: String, in repository: Repository) throws -> Repository {
+        guard !repository.source.isRemote else {
+            throw GitServiceError.readOnlyRepository
+        }
+
+        _ = try runGit(["branch", "-d", "--", branch], in: repository.url)
         return try openRepository(at: repository.url, selectedBranch: nil)
     }
 
