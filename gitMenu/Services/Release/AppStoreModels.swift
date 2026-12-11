@@ -89,6 +89,11 @@ nonisolated public struct AppStoreVersion: Codable, Hashable, Sendable {
     public static func isLive(_ state: String) -> Bool {
         state == "READY_FOR_DISTRIBUTION" || state == "READY_FOR_SALE"
     }
+    /// Whether a version in this state is or once was on the App Store.
+    public static func wasReleased(_ state: String) -> Bool {
+        isLive(state) || ["REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE", "DEVELOPER_REMOVED_FROM_SALE", "PREORDER_READY_FOR_SALE"].contains(state)
+    }
+
     public var stateTitle: String { Self.title(for: state) }
 
     public static func title(for state: String) -> String {

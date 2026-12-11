@@ -40,6 +40,8 @@ final class ReleaseStore {
         var appIcons: [String: URL]?
         var exchangeRates: ExchangeRates?
         var removedApps: Set<String>?
+        var releasedApps: Set<String>?
+        var unreleasedApps: Set<String>?
     }
 
     private var state: State
@@ -256,8 +258,14 @@ final class ReleaseStore {
     private static func hiddenKey(app id: String) -> String { "app:" + id }
     private static func shownKey(app id: String) -> String { "shown-app:" + id }
 
+    /// Never on the App Store so far.
+    func isUnreleased(_ appID: String) -> Bool {
+        state.unreleasedApps?.contains(appID) ?? false
+    }
+
+    /// An unreleased app is not sold anywhere either, which does not make it removed.
     func isRemovedFromSale(_ appID: String) -> Bool {
-        state.removedApps?.contains(appID) ?? false
+        !isUnreleased(appID) && state.removedApps?.contains(appID) ?? false
     }
 
     /// Apps removed from sale are hidden until the user unhides them.
@@ -558,6 +566,9 @@ final class ReleaseStore {
         insights.reset()
         state.apps = nil
         state.appIcons = nil
+        state.removedApps = nil
+        state.releasedApps = nil
+        state.unreleasedApps = nil
         unlinkedStatuses = [:]
         save()
     }
@@ -581,6 +592,24 @@ final class ReleaseStore {
             if isRemoved { removed.insert(appID) } else { removed.remove(appID) }
         }
         state.removedApps = removed
+
+        // A first release is final, so only the others are asked again.
+        var released = state.releasedApps ?? []
+        let history = await Self.perApp(apps.map(\.id).filter { !released.contains($0) }) { appID -> Bool? in
+            guard let versions = try? await client.versions(appID: appID) else { return nil }
+            return versions.values.joined().contains { AppStoreVersion.wasReleased($0.state) }
+        }
+        var unreleased = (state.unreleasedApps ?? []).subtracting(released)
+        for (appID, wasReleased) in history.compactMapValues({ $0 }) {
+            if wasReleased {
+                released.insert(appID)
+                unreleased.remove(appID)
+            } else {
+                unreleased.insert(appID)
+            }
+        }
+        state.releasedApps = released
+        state.unreleasedApps = unreleased
         save()
     }
 

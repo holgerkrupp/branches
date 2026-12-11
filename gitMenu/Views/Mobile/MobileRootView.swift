@@ -18,7 +18,6 @@ struct MobileRootView: View {
     @State private var search = ""
     @State private var selection: MobileSelection?
     @State private var showsSettings = false
-    @AppStorage("showsHiddenApps") private var showsHiddenApps = false
     @State private var pendingFirst: RemoteRepository?
     @State private var showsAccounts = false
     @State private var appsError: String?
@@ -298,7 +297,7 @@ struct MobileRootView: View {
             Button("Open Settings") { showsSettings = true }
         }
         let values = rankingValues
-        ForEach(apps.filter { showsHiddenApps || !releases.isAppHidden($0.id) }) { app in
+        AppFolders(releases: releases, apps: apps, isSearching: !search.isEmpty) { app in
             let repository = model.linked(to: app.id)
             NavigationLink(value: MobileSelection.app(app.id)) {
                 HStack(spacing: 10) {
@@ -323,7 +322,6 @@ struct MobileRootView: View {
             .contextMenu { HideAppButton(releases: releases, appID: app.id) }
             .swipeActions { HideAppButton(releases: releases, appID: app.id) }
         }
-        HiddenAppsToggle(releases: releases, apps: apps, showsHidden: $showsHiddenApps)
     }
 
     private func loadApps() async {

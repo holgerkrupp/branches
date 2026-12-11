@@ -26,3 +26,10 @@ final class AvailabilityTests: XCTestCase {
         XCTAssertEqual([gone, sold, new], [true, false, false])
     }
 }
+
+final class ReleaseHistoryTests: XCTestCase {
+    func testOnlyStatesAfterAReleaseCount() {
+        XCTAssertTrue(["READY_FOR_SALE", "READY_FOR_DISTRIBUTION", "REPLACED_WITH_NEW_VERSION", "DEVELOPER_REMOVED_FROM_SALE"].allSatisfy(AppStoreVersion.wasReleased))
+        XCTAssertFalse(["PREPARE_FOR_SUBMISSION", "WAITING_FOR_REVIEW", "REJECTED", "PENDING_DEVELOPER_RELEASE"].contains(where: AppStoreVersion.wasReleased))
+    }
+}

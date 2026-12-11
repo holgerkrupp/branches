@@ -175,7 +175,7 @@ struct MainWindowView: View {
                     Button("Open Settings") { openSettings() }
                 }
             } else {
-                AppListView(releases: store.releases, linkedRepository: { store.linkedRepository(for: $0) }, apps: apps, sort: appSort, values: rankingValues, selection: $selectedAppID)
+                AppListView(releases: store.releases, linkedRepository: { store.linkedRepository(for: $0) }, apps: apps, sort: appSort, values: rankingValues, isSearching: !search.isEmpty, selection: $selectedAppID)
                     .overlay {
                         if let appsError, store.releases.apps.isEmpty {
                             Text(appsError).foregroundStyle(.red).padding()
