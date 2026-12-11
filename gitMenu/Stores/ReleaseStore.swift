@@ -39,6 +39,7 @@ final class ReleaseStore {
         var apps: [AppStoreApp]?
         var appIcons: [String: URL]?
         var exchangeRates: ExchangeRates?
+        var removedApps: Set<String>?
     }
 
     private var state: State
@@ -251,19 +252,43 @@ final class ReleaseStore {
 
     // MARK: - Hidden apps
 
-    /// Shared with hidden repositories, so it syncs the same way.
+    /// Shared with hidden repositories, so they sync the same way.
     private static func hiddenKey(app id: String) -> String { "app:" + id }
+    private static func shownKey(app id: String) -> String { "shown-app:" + id }
 
-    func isAppHidden(_ appID: String) -> Bool {
-        state.hidden.contains(Self.hiddenKey(app: appID))
+    func isRemovedFromSale(_ appID: String) -> Bool {
+        state.removedApps?.contains(appID) ?? false
     }
 
-    /// For apps no longer on the App Store. Existing links keep working.
+    /// Apps removed from sale are hidden until the user unhides them.
+    func isAppHidden(_ appID: String) -> Bool {
+        state.hidden.contains(Self.hiddenKey(app: appID))
+            || isRemovedFromSale(appID) && !state.hidden.contains(Self.shownKey(app: appID))
+    }
+
+    /// Existing links keep working.
     func setAppHidden(_ hidden: Bool, appID: String) {
-        let key = Self.hiddenKey(app: appID)
-        if hidden { state.hidden.insert(key) } else { state.hidden.remove(key) }
-        library?.setHidden(hidden, for: key)
+        for (key, isSet) in [(Self.hiddenKey(app: appID), hidden), (Self.shownKey(app: appID), !hidden)] {
+            if isSet { state.hidden.insert(key) } else { state.hidden.remove(key) }
+            library?.setHidden(isSet, for: key)
+        }
         save()
+    }
+
+    /// Runs one request per app, a few at a time.
+    private nonisolated static func perApp<Value: Sendable>(
+        _ appIDs: [String],
+        _ request: @escaping @Sendable (String) async -> Value
+    ) async -> [String: Value] {
+        await withTaskGroup(of: (String, Value).self) { group in
+            var result: [String: Value] = [:]
+            for (index, appID) in appIDs.enumerated() {
+                if index >= 4, let done = await group.next() { result[done.0] = done.1 }
+                group.addTask { (appID, await request(appID)) }
+            }
+            for await done in group { result[done.0] = done.1 }
+            return result
+        }
     }
 
     // MARK: - Groups
@@ -541,16 +566,21 @@ final class ReleaseStore {
         guard let client = appStoreClient else { return }
         let apps = try await client.apps()
         state.apps = apps
-        // Icons are a nicety; the list works without them.
+        // Icons and availability are niceties; the list works without them.
         if var icons = try? await client.appIcons() {
             // Icons found earlier stay if their builds have dropped out of the list.
             icons.merge(state.appIcons ?? [:]) { new, _ in new }
-            let linked = Set(state.mappings.values.map(\.appID))
-            for appID in linked where icons[appID] == nil {
-                icons[appID] = try? await client.appIcon(appID: appID)
-            }
+            let older = await Self.perApp(apps.map(\.id).filter { icons[$0] == nil }) { try? await client.appIcon(appID: $0) }
+            icons.merge(older.compactMapValues { $0 }) { _, new in new }
             state.appIcons = icons
         }
+        let availability = await Self.perApp(apps.map(\.id)) { try? await client.isRemovedFromSale(appID: $0) }
+        // An app that could not be checked keeps its last answer.
+        var removed = state.removedApps ?? []
+        for (appID, isRemoved) in availability.compactMapValues({ $0 }) {
+            if isRemoved { removed.insert(appID) } else { removed.remove(appID) }
+        }
+        state.removedApps = removed
         save()
     }
 

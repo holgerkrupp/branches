@@ -1,0 +1,28 @@
+import CryptoKit
+import XCTest
+@testable import ReleaseServices
+
+final class AvailabilityTests: XCTestCase {
+    private struct Store: HTTPTransport {
+        let available: Bool
+
+        func send(_ request: URLRequest) async throws -> (Data, Int) {
+            let path = request.url!.path()
+            if path == "/v1/apps/new/appAvailabilityV2" { return (Data("{}".utf8), 404) }
+            if path.hasSuffix("appAvailabilityV2") { return (Data(#"{"data":{"id":"a1"}}"#.utf8), 200) }
+            return (Data(#"{"data":[{"attributes":{"available":false}},{"attributes":{"available":\#(available)}}]}"#.utf8), 200)
+        }
+    }
+
+    private func removed(_ appID: String, available: Bool) async throws -> Bool {
+        let credentials = AppStoreCredentials(issuerID: "issuer", keyID: "key", privateKey: P256.Signing.PrivateKey().pemRepresentation)
+        return try await AppStoreConnectClient(credentials: credentials, transport: Store(available: available)).isRemovedFromSale(appID: appID)
+    }
+
+    func testOnlyAppsSoldNowhereAreRemoved() async throws {
+        let gone = try await removed("1", available: false)
+        let sold = try await removed("1", available: true)
+        let new = try await removed("new", available: false)
+        XCTAssertEqual([gone, sold, new], [true, false, false])
+    }
+}

@@ -102,6 +102,39 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         try await icons(["filter[app]": appID, "include": "app", "sort": "-uploadedDate", "limit": "10"])[appID]
     }
 
+    /// Whether no country or region sells the app. Its versions keep saying
+    /// "Ready for Distribution" then, so only the availability tells.
+    public func isRemovedFromSale(appID: String) async throws -> Bool {
+        struct Availability: Decodable {
+            struct Resource: Decodable { let id: String }
+            let data: Resource
+        }
+        struct Territories: Decodable {
+            struct Resource: Decodable {
+                struct Attributes: Decodable { let available: Bool? }
+                let attributes: Attributes?
+            }
+            struct Links: Decodable { let next: String? }
+            let data: [Resource]
+            let links: Links?
+        }
+        let availability: Availability
+        do {
+            availability = try JSONDecoder().decode(Availability.self, from: try await data(url("/v1/apps/\(appID)/appAvailabilityV2")))
+        } catch AppStoreConnectError.server(404, _) {
+            return false // Never set up for sale.
+        }
+        var next: URL? = url("/v2/appAvailabilities/\(availability.data.id)/territoryAvailabilities", ["limit": "200"])
+        var found = false
+        while let current = next {
+            let page = try JSONDecoder().decode(Territories.self, from: try await data(current))
+            if page.data.contains(where: { $0.attributes?.available != false }) { return false }
+            found = found || !page.data.isEmpty
+            next = page.links?.next.flatMap(URL.init(string:))
+        }
+        return found
+    }
+
     private func icons(_ query: [String: String]) async throws -> [String: URL] {
         let page = try await page(url("/v1/builds", query))
         var result: [String: URL] = [:]
@@ -224,7 +257,7 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         let errors: [Item]
     }
 
-    func url(_ path: String, _ query: [String: String]) -> URL {
+    func url(_ path: String, _ query: [String: String] = [:]) -> URL {
         var components = URLComponents()
         components.scheme = "https"
         components.host = Self.host

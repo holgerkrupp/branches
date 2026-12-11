@@ -60,7 +60,8 @@ struct AppListView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         AppRankingCaption(sort: sort, value: values[app.id])
-                        ForEach(releases.appStatus(app.id, repository: repository)?.platforms ?? []) { platform in
+                        if releases.isRemovedFromSale(app.id) { RemovedFromSaleLabel() }
+                        ForEach(releases.isRemovedFromSale(app.id) ? [] : releases.appStatus(app.id, repository: repository)?.platforms ?? []) { platform in
                             if let version = platform.current {
                                 Text("\(platform.platform.title) \(version.versionString) · \(version.stateTitle)")
                                     .font(.caption)
@@ -76,6 +77,14 @@ struct AppListView: View {
             }
             HiddenAppsToggle(releases: releases, apps: apps, showsHidden: $showsHidden)
         }
+    }
+}
+
+struct RemovedFromSaleLabel: View {
+    var body: some View {
+        Label("Removed from Sale", systemImage: "cart.badge.minus")
+            .font(.caption)
+            .foregroundStyle(.orange)
     }
 }
 
@@ -140,6 +149,7 @@ struct AppDetailView: View {
                     VStack(alignment: .leading) {
                         Text(app.name).font(.title2.weight(.semibold))
                         Text(app.bundleID).foregroundStyle(.secondary).textSelection(.enabled)
+                        if releases.isRemovedFromSale(app.id) { RemovedFromSaleLabel() }
                     }
                 }
                 AdaptiveStack {

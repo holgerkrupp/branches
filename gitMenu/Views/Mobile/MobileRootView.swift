@@ -309,7 +309,8 @@ struct MobileRootView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         AppRankingCaption(sort: appSort, value: values[app.id])
-                        ForEach(releases.appStatus(app.id, repository: repository)?.platforms ?? []) { platform in
+                        if releases.isRemovedFromSale(app.id) { RemovedFromSaleLabel() }
+                        ForEach(releases.isRemovedFromSale(app.id) ? [] : releases.appStatus(app.id, repository: repository)?.platforms ?? []) { platform in
                             if let version = platform.current {
                                 Text("\(platform.platform.title) \(version.versionString) · \(version.stateTitle)")
                                     .font(.caption)
