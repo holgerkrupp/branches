@@ -30,16 +30,6 @@ private enum SalesMetric: String, CaseIterable, Identifiable {
     }
 }
 
-private extension SalesSummary {
-    /// The main currency's amount, and how many others there are.
-    func headline(proceeds isProceeds: Bool) -> (value: String, note: String?) {
-        let currencies = currencies(proceeds: isProceeds)
-        guard let main = currencies.first else { return ("–", nil) }
-        let amount = (isProceeds ? proceeds : sales)[main] ?? 0
-        return (amount.formatted(.currency(code: main)), currencies.count > 1 ? "+\(currencies.count - 1) more currencies" : nil)
-    }
-}
-
 private extension AppStoreApp {
     func summary(_ rows: [SalesRow]) -> SalesSummary {
         SalesSummary(rows, appID: id, sku: sku)
@@ -120,8 +110,6 @@ struct PerformanceSection: View {
         } else {
             let buckets = SalesRange.month.buckets()
             let total = app.summary(buckets.flatMap(insights.rows))
-            let sales = total.headline(proceeds: false)
-            let proceeds = total.headline(proceeds: true)
 
             VStack(alignment: .leading, spacing: 12) {
                 if let error = insights.salesError {
@@ -130,8 +118,8 @@ struct PerformanceSection: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), alignment: .topLeading)], alignment: .leading, spacing: 12) {
                     tile("Downloads", SalesMetric.downloads.text(total.units(.download), currency: ""))
                     tile("In-App Purchases", SalesMetric.inApp.text(total.units(.inApp), currency: ""))
-                    tile("Sales", sales.value, sales.note)
-                    tile("Proceeds", proceeds.value, proceeds.note)
+                    MoneyTile(title: "Sales", amounts: total.sales, releases: releases)
+                    MoneyTile(title: "Proceeds", amounts: total.proceeds, releases: releases)
                     tile("Updates", SalesMetric.updates.text(total.units(.update), currency: ""))
                 }
                 Text("Downloads per day").font(.caption.weight(.semibold))
@@ -149,11 +137,10 @@ struct PerformanceSection: View {
         }
     }
 
-    private func tile(_ title: String, _ value: String, _ note: String? = nil) -> some View {
+    private func tile(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.title2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6)
-            if let note { Text(note).font(.caption2).foregroundStyle(.secondary) }
         }
         .accessibilityElement(children: .combine)
     }

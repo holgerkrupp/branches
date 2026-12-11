@@ -38,6 +38,7 @@ final class ReleaseStore {
         /// Cache of the account's apps, so the list opens instantly.
         var apps: [AppStoreApp]?
         var appIcons: [String: URL]?
+        var exchangeRates: ExchangeRates?
     }
 
     private var state: State
@@ -233,6 +234,19 @@ final class ReleaseStore {
         if hidden { state.hidden.insert(repository.stableKey) } else { state.hidden.remove(repository.stableKey) }
         library?.setHidden(hidden, for: repository.stableKey)
         save()
+    }
+
+    // MARK: - Exchange rates
+
+    var exchangeRates: ExchangeRates? { state.exchangeRates }
+
+    /// Outdated rates stay in use when the service cannot be reached.
+    func loadExchangeRates() async {
+        guard state.exchangeRates?.isOutdated ?? true else { return }
+        if let rates = try? await ExchangeRates.load(transport: transport) {
+            state.exchangeRates = rates
+            save()
+        }
     }
 
     // MARK: - Hidden apps
