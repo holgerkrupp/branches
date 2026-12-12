@@ -104,7 +104,7 @@ private struct GitHostSettingsSection: View {
         switch host.kind {
         case .github:
             return host.name == "github.com"
-                ? [("Metadata", "Read-only"), ("Contents", "Read and write"), ("Issues", "Read and write")]
+                ? [("Metadata", "Read-only"), ("Contents", "Read and write"), ("Issues", "Read and write"), ("Pull requests", "Read-only")]
                 : [("Scope", "repo")]
         case .gitlab:
             return [("Scope", "api")]

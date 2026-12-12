@@ -27,7 +27,9 @@ struct RepositorySettingsView: View {
             Toggle("Hide Forks", isOn: Binding(get: { releases.hidesForks }, set: { releases.hidesForks = $0 }))
             Toggle("Hide Archived", isOn: Binding(get: { releases.hidesArchived }, set: { releases.hidesArchived = $0 }))
             Button("Refresh from Accounts", systemImage: "arrow.clockwise") {
-                Task { await releases.refreshHosts(store.repositories) }
+                Task {
+                    await CachingTransport.$asksServer.withValue(true) { await releases.refreshHosts(store.repositories) }
+                }
             }
             .disabled(releases.signedInHosts.isEmpty)
         } footer: {

@@ -102,7 +102,9 @@ struct IssuesView: View {
                 .fixedSize()
                 Spacer()
                 if isLoading { ProgressView().controlSize(.small) }
-                Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
+                Button("Refresh", systemImage: "arrow.clockwise") {
+                    Task { await CachingTransport.$asksServer.withValue(true) { await load() } }
+                }
                     .labelStyle(.iconOnly)
                     .disabled(isLoading)
                 if releases.canWrite(to: remote.host) {

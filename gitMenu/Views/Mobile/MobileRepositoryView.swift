@@ -85,8 +85,10 @@ struct MobileRepositoryView: View {
             }
         }
         .refreshable {
-            await releases.synchronize([repository])
-            await releases.updateUnshipped([repository])
+            await CachingTransport.$asksServer.withValue(true) {
+                await releases.synchronize([repository])
+                await releases.updateUnshipped([repository])
+            }
         }
         .task {
             if releases.hasAppStoreCredentials, releases.status(for: repository) == nil {
@@ -148,7 +150,7 @@ struct MobileRepositoryView: View {
                 }
             }
         }
-        .refreshable { await loadCommits() }
+        .refreshable { await CachingTransport.$asksServer.withValue(true) { await loadCommits() } }
         .task { await loadBranches() }
         .task(id: branch) { await loadCommits() }
     }

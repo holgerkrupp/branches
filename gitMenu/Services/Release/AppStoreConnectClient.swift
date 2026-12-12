@@ -1,8 +1,30 @@
 import CryptoKit
 import Foundation
 
+nonisolated public struct HTTPReply: Sendable {
+    public let data: Data
+    public let status: Int
+    /// Names in lowercase.
+    public let headers: [String: String]
+
+    public init(data: Data, status: Int, headers: [String: String] = [:]) {
+        self.data = data
+        self.status = status
+        self.headers = headers
+    }
+}
+
 nonisolated public protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, Int)
+    /// Like `send`, with the response headers.
+    func reply(_ request: URLRequest) async throws -> HTTPReply
+}
+
+extension HTTPTransport {
+    nonisolated public func reply(_ request: URLRequest) async throws -> HTTPReply {
+        let (data, status) = try await send(request)
+        return HTTPReply(data: data, status: status)
+    }
 }
 
 nonisolated public struct URLSessionTransport: HTTPTransport {
@@ -11,6 +33,15 @@ nonisolated public struct URLSessionTransport: HTTPTransport {
     public func send(_ request: URLRequest) async throws -> (Data, Int) {
         let (data, response) = try await URLSession.shared.data(for: request)
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    public func reply(_ request: URLRequest) async throws -> HTTPReply {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let http = response as? HTTPURLResponse
+        let headers = (http?.allHeaderFields ?? [:]).reduce(into: [String: String]()) { result, field in
+            if let name = field.key as? String, let value = field.value as? String { result[name.lowercased()] = value }
+        }
+        return HTTPReply(data: data, status: http?.statusCode ?? 0, headers: headers)
     }
 }
 

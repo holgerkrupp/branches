@@ -250,7 +250,9 @@ struct MainWindowView: View {
                 }
                 Button("Refresh", systemImage: "arrow.clockwise") {
                     Task {
-                        await store.refreshInBackground()
+                        await CachingTransport.$asksServer.withValue(true) {
+                            await store.refreshInBackground()
+                        }
                         await loadApps()
                     }
                 }

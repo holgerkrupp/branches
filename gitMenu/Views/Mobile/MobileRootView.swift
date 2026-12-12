@@ -129,7 +129,7 @@ struct MobileRootView: View {
         .navigationTitle("Branches")
         .searchable(text: $search, prompt: "Search apps and repositories")
         .refreshable {
-            await model.refresh()
+            await CachingTransport.$asksServer.withValue(true) { await model.refresh() }
             await loadApps()
         }
         .toolbar {

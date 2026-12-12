@@ -54,7 +54,7 @@ struct DashboardView: View {
         }
         .navigationTitle("Dashboard")
         .toolbar {
-            Button("Reload", systemImage: "arrow.clockwise") { Task { await load(again: true) } }
+            Button("Reload", systemImage: "arrow.clockwise") { Task { await CachingTransport.$asksServer.withValue(true) { await load(again: true) } } }
                 .disabled(isLoading)
         }
         .task(id: "\(items.count) \(appItems.count)") { await load(again: false) }

@@ -108,7 +108,7 @@ nonisolated public struct GitHost: Codable, Hashable, Sendable, Identifiable {
         switch kind {
         case .github:
             query = name == "github.com"
-                ? "/settings/personal-access-tokens/new?name=Branches&description=Access+for+the+Branches+app&contents=write&issues=write"
+                ? "/settings/personal-access-tokens/new?name=Branches&description=Access+for+the+Branches+app&contents=write&issues=write&pull_requests=read"
                 : "/settings/tokens/new?description=Branches&scopes=repo"
         case .gitlab:
             query = "/-/user_settings/personal_access_tokens?name=Branches&scopes=api"

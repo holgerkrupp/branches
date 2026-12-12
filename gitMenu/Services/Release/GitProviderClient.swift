@@ -117,6 +117,7 @@ nonisolated public enum GitProviderError: LocalizedError, Equatable {
     case unauthorized(String)
     case signInRequired(String)
     case server(status: Int, host: String)
+    case rateLimited(host: String, until: Date)
     /// The token does not allow this change.
     case forbidden(String)
     /// The server explains why it did not make a change.
@@ -130,8 +131,11 @@ nonisolated public enum GitProviderError: LocalizedError, Equatable {
         case let .forbidden(host): return "Your token for \(host) does not allow this change. Create one with write access in Settings."
         case let .refused(host, message): return "\(host) refused the change: \(message)"
         case .server(404, _): return "Not found. For a private repository, sign in with a token that may read it."
-        case let .server(403, host), let .server(429, host):
-            return "\(host) refused the request: the rate limit is reached, or the token may not read this."
+        case let .rateLimited(host, until):
+            return "\(host) limits how often the app may ask. Try again after \(until.formatted(date: .omitted, time: .shortened))."
+        case let .server(403, host):
+            return "\(host) refused the request: your token may not read this. Check its repository access and permissions."
+        case let .server(429, host): return "\(host) is receiving too many requests. Try again shortly."
         case .server(410, _): return "Issues are turned off for this repository."
         case let .server(status, host): return "\(host) error \(status)."
         case let .invalidResponse(host): return "\(host) sent an unexpected response. Check the server type."

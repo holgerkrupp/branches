@@ -82,6 +82,8 @@ final class ReleaseStore {
     @ObservationIgnored let assistant = AssistantHub()
     @ObservationIgnored private let secrets: any SecretStore
     @ObservationIgnored private let transport: any HTTPTransport
+    /// Git servers limit requests, so their answers are kept.
+    @ObservationIgnored private let gitCache: CachingTransport
     @ObservationIgnored private let fileURL: URL
     @ObservationIgnored private var unshippedTask: Task<Void, Never>?
     @ObservationIgnored private var planSave: Task<Void, Never>?
@@ -97,6 +99,7 @@ final class ReleaseStore {
         self.library = library
         self.secrets = secrets
         self.transport = transport
+        gitCache = CachingTransport(base: transport, directory: fileURL.deletingLastPathComponent().appendingPathComponent("http-cache"))
         self.fileURL = fileURL
         insights = InsightsStore(directory: fileURL.deletingLastPathComponent(), transport: transport)
         let saved = try? Data(contentsOf: fileURL)
@@ -437,7 +440,7 @@ final class ReleaseStore {
 
     /// The signed-in connection to a server. The token stays inside it.
     func client(_ host: GitHost) -> GitProviderClient {
-        GitProviderClient(host: host, token: secrets.read(Secret.token(host)), transport: transport)
+        GitProviderClient(host: host, token: secrets.read(Secret.token(host)), transport: gitCache)
     }
 
     func addHost(kind: GitProviderKind, address: String) -> Bool {
@@ -522,6 +525,10 @@ final class ReleaseStore {
 
     /// Drops everything fetched with a token that is gone.
     private func forget(_ host: GitHost) {
+        if let server = URL(string: host.apiURL)?.host() {
+            let cache = gitCache
+            Task { await cache.forget(host: server) }
+        }
         assistant.reset()
         state.logins?[host.name] = nil
         if host.name == "github.com" { state.githubLogin = nil }
