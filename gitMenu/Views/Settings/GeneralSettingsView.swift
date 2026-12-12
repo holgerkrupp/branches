@@ -21,6 +21,13 @@ struct GeneralSettingsView: View {
             }
             Toggle("Launch at Login", isOn: Binding(get: { launchesAtLogin }, set: setLaunchAtLogin))
             Toggle("Show Dock Icon While a Window Is Open", isOn: $showsDockIcon)
+            Picker("Launch Branches", selection: Binding(
+                get: { AppPreferences.macLaunchChoice.rawValue },
+                set: { UserDefaults.standard.set($0, forKey: AppPreferences.macLaunchChoiceKey) }
+            )) {
+                Text("Menu bar first").tag(MacLaunchChoice.menuBarFirst.rawValue)
+                Text("Open the full app").tag(MacLaunchChoice.fullApp.rawValue)
+            }
             Toggle("Notify When an App’s Status Changes", isOn: Binding(get: { notifies }, set: setNotifications))
             if let message {
                 Text(message).font(.callout).foregroundStyle(.secondary)

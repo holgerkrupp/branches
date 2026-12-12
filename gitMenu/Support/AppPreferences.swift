@@ -4,6 +4,8 @@ enum AppPreferences {
     static let refreshIntervalKey = "refreshIntervalMinutes"
     static let showDockIconKey = "showDockIcon"
     static let notifyKey = "notifyStatusChanges"
+    static let onboardingCompletedKey = "branches.onboarding.completed"
+    static let macLaunchChoiceKey = "branches.mac.launchChoice"
 
     static let refreshIntervals = [0, 5, 15, 30, 60, 360]
 
@@ -15,6 +17,17 @@ enum AppPreferences {
     static var showsDockIcon: Bool {
         UserDefaults.standard.object(forKey: showDockIconKey) as? Bool ?? true
     }
+
+    static var onboardingCompleted: Bool {
+        get { UserDefaults.standard.bool(forKey: onboardingCompletedKey) }
+        set { UserDefaults.standard.set(newValue, forKey: onboardingCompletedKey) }
+    }
+
+    #if os(macOS)
+    static var macLaunchChoice: MacLaunchChoice {
+        MacLaunchChoice(rawValue: UserDefaults.standard.string(forKey: macLaunchChoiceKey) ?? "") ?? .menuBarFirst
+    }
+    #endif
 }
 
 #if os(macOS)
@@ -36,6 +49,11 @@ enum LaunchAtStartup {
 
         return SMAppService.mainApp.status
     }
+}
+
+enum MacLaunchChoice: String {
+    case menuBarFirst
+    case fullApp
 }
 
 /// The app lives in the menu bar; it gets a Dock icon only while a real window is open

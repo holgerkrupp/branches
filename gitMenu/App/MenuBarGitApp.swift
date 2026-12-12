@@ -65,7 +65,7 @@ struct MenuBarGitApp: App {
                 }
         }
         .windowResizability(.contentMinSize)
-        .defaultLaunchBehavior(.suppressed)
+        .defaultLaunchBehavior(AppPreferences.macLaunchChoice == .fullApp ? .automatic : .suppressed)
 
         Settings {
             SettingsView(
