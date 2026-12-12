@@ -24,6 +24,12 @@ final class StoreMCPWorkspace: MCPWorkspace {
         // Better to answer with what is there than to keep the agent waiting.
     }
 
+    private func requirePro() throws {
+        guard subscriptionManager.isUnlimited else {
+            throw MCPToolError("This operation requires Branches Pro.")
+        }
+    }
+
     private var openRepositories: [Repository] {
         store.visibleRepositories.filter { !store.isLocked($0) }
     }
@@ -142,6 +148,7 @@ final class StoreMCPWorkspace: MCPWorkspace {
     }
 
     func editPlan(_ target: MCPPlanTarget, _ change: @Sendable (inout Plan) throws -> Void) async throws -> Plan {
+        try requirePro()
         let (repository, appID) = try await owner(target)
         var plan = releases.plan(for: repository, appID: appID)
         try change(&plan)
@@ -208,14 +215,17 @@ final class StoreMCPWorkspace: MCPWorkspace {
     }
 
     func createIssue(_ id: String, title: String, body: String) async throws -> MCPIssue {
+        try requirePro()
         describe(try await releases.createIssue(remote(id), title: title, body: body))
     }
 
     func comment(_ id: String, number: Int, body: String) async throws {
+        try requirePro()
         try await releases.addComment(remote(id), issue: number, body: body)
     }
 
     func setIssue(_ id: String, number: Int, open: Bool) async throws -> MCPIssue {
+        try requirePro()
         describe(try await releases.setIssueOpen(remote(id), number: number, open: open))
     }
 }

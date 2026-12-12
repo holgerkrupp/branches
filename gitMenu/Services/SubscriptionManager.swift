@@ -27,6 +27,39 @@ enum PaywallReason: String {
     }
 }
 
+enum BranchesEntitlement: Equatable, Sendable {
+    case free
+    case legacyPurchase
+    case standaloneSubscription
+    case bundleSubscription
+    case gracePeriod
+    case pending
+    case unavailable
+    case unknown
+}
+
+struct LegacyAcquisition: Sendable, Equatable {
+    let originalAppVersion: String
+    let originalPlatformIsMacOS: Bool
+    let isProduction: Bool
+}
+
+@MainActor
+protocol LegacyAcquisitionProviding: Sendable {
+    func acquisition() async -> LegacyAcquisition?
+}
+
+struct AppTransactionAcquisitionProvider: LegacyAcquisitionProviding {
+    func acquisition() async -> LegacyAcquisition? {
+        guard case .verified(let transaction) = try? await AppTransaction.shared else { return nil }
+        return LegacyAcquisition(
+            originalAppVersion: transaction.originalAppVersion,
+            originalPlatformIsMacOS: transaction.originalPlatform == .macOS,
+            isProduction: transaction.environment == .production
+        )
+    }
+}
+
 @MainActor
 @Observable
 final class SubscriptionManager {
@@ -34,20 +67,19 @@ final class SubscriptionManager {
         "de.holgerkrupp.gitMenu.remote.monthly",
         "de.holgerkrupp.gitMenu.remote.yearly"
     ]
+    /// Bundle IDs are supplied by the shared catalog when the bundle product is
+    /// configured. An empty default is intentional: metadata is not entitlement proof.
+    static let developerBundleProductIDs: Set<String> = []
 
     private enum StorageKey {
-        /// Trials that earlier versions started on the device run out normally.
-        static let trialStartDate = "remoteFeaturesTrialStartDate"
-        static let boughtOneTimeVersion = "boughtOneTimeVersion"
         /// Keychain accounts, so the choice outlasts reinstalling the app.
         static let freeRepository = "free-plan-repository"
         static let freeApp = "free-plan-app"
     }
 
-    private static let earlierTrialDuration: TimeInterval = 7 * 24 * 60 * 60
-
     private let userDefaults: UserDefaults
     private let secrets: any SecretStore
+    private let legacyProvider: any LegacyAcquisitionProviding
     @ObservationIgnored private var updatesTask: Task<Void, Never>?
     @ObservationIgnored private var pendingUnlockAction: (@MainActor () -> Void)?
 
@@ -56,7 +88,7 @@ final class SubscriptionManager {
     private(set) var introEligible: Set<String> = []
     private(set) var hasActiveSubscription = false
     /// Paid for the app before it had a subscription.
-    private(set) var boughtOneTimeVersion: Bool
+    private(set) var entitlement: BranchesEntitlement = .unknown
     private(set) var isLoadingProducts = false
     private(set) var isProcessingPurchase = false
     private(set) var freeRepositoryKey: String?
@@ -67,19 +99,13 @@ final class SubscriptionManager {
     var paywallReason: PaywallReason?
     var purchaseErrorMessage: String?
 
-    init(userDefaults: UserDefaults = .standard, secrets: any SecretStore = KeychainStore()) {
+    init(userDefaults: UserDefaults = .standard, secrets: any SecretStore = KeychainStore(), legacyProvider: (any LegacyAcquisitionProviding)? = nil) {
         self.userDefaults = userDefaults
         self.secrets = secrets
-        boughtOneTimeVersion = userDefaults.bool(forKey: StorageKey.boughtOneTimeVersion)
+        self.legacyProvider = legacyProvider ?? AppTransactionAcquisitionProvider()
         freeRepositoryKey = secrets.read(StorageKey.freeRepository)
         freeAppID = secrets.read(StorageKey.freeApp)
     }
-
-    private var trialExpiresAt: Date? {
-        (userDefaults.object(forKey: StorageKey.trialStartDate) as? Date)?.addingTimeInterval(Self.earlierTrialDuration)
-    }
-
-    private var isTrialActive: Bool { trialExpiresAt.map { $0 > Date() } ?? false }
 
     /// Set by the "gitMenu Unlocked" scheme, never by the one used for the App Store.
     #if UNLOCKED
@@ -90,21 +116,18 @@ final class SubscriptionManager {
 
     /// No limits apply.
     var isUnlimited: Bool {
-        Self.isUnlockedBuild || hasActiveSubscription || boughtOneTimeVersion || isTrialActive
+        Self.isUnlockedBuild || entitlement == .legacyPurchase || hasActiveSubscription || entitlement == .standaloneSubscription || entitlement == .bundleSubscription || entitlement == .gracePeriod
     }
 
     var accessDescription: String {
         if Self.isUnlockedBuild {
             return "This is an unlocked build. No subscription is needed."
         }
-        if boughtOneTimeVersion {
+        if entitlement == .legacyPurchase {
             return "You bought Branches before it had a subscription. Everything is unlocked."
         }
         if hasActiveSubscription {
             return "Branches Pro is active."
-        }
-        if isTrialActive, let trialExpiresAt {
-            return "Your free trial runs until \(trialExpiresAt.formatted(date: .abbreviated, time: .omitted))."
         }
         return "Free version: all local folders, one hosted repository and one App Store app."
     }
@@ -273,16 +296,16 @@ final class SubscriptionManager {
 
     /// The App Store remembers the first version an account downloaded.
     private func checkOriginalPurchase(refresh: Bool) async {
-        guard !boughtOneTimeVersion else { return }
-        let result = try? await (refresh ? AppTransaction.refresh() : AppTransaction.shared)
-        guard case .verified(let app)? = result,
+        // Refresh is deliberately only requested by Restore Purchases. A failed,
+        // unavailable, or unverified response never grants legacy access.
+        if refresh { _ = try? await AppTransaction.refresh() }
+        guard let acquisition = await legacyProvider.acquisition(),
               FreePlan.boughtOneTimeVersion(
-                originalVersion: app.originalAppVersion,
-                boughtOnMac: app.originalPlatform == .macOS,
-                isProduction: app.environment == .production
+                originalVersion: acquisition.originalAppVersion,
+                boughtOnMac: acquisition.originalPlatformIsMacOS,
+                isProduction: acquisition.isProduction
               ) else { return }
-        boughtOneTimeVersion = true
-        userDefaults.set(true, forKey: StorageKey.boughtOneTimeVersion)
+        entitlement = .legacyPurchase
     }
 
     private func completeUnlockFlow() {
@@ -305,13 +328,16 @@ final class SubscriptionManager {
 
     private func refreshEntitlements() async {
         var activeSubscription = false
+        var bundleSubscription = false
+        var grace = false
+        var pending = false
 
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result else {
                 continue
             }
 
-            guard Self.remoteSubscriptionProductIDs.contains(transaction.productID) else {
+            guard Self.remoteSubscriptionProductIDs.contains(transaction.productID) || Self.developerBundleProductIDs.contains(transaction.productID) else {
                 continue
             }
 
@@ -323,10 +349,13 @@ final class SubscriptionManager {
                 continue
             }
 
-            activeSubscription = true
-            break
+            if Self.developerBundleProductIDs.contains(transaction.productID) { bundleSubscription = true }
+            else { activeSubscription = true }
         }
 
         hasActiveSubscription = activeSubscription
+        if entitlement != .legacyPurchase {
+            entitlement = bundleSubscription ? .bundleSubscription : activeSubscription ? .standaloneSubscription : grace ? .gracePeriod : pending ? .pending : .free
+        }
     }
 }

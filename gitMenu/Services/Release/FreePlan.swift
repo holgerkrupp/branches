@@ -10,7 +10,25 @@ nonisolated public enum FreePlan {
     /// version on the Mac; on iOS it is a build number, and iOS was never sold, so only
     /// Mac downloads count. Test environments report made-up versions.
     public static func boughtOneTimeVersion(originalVersion: String, boughtOnMac: Bool, isProduction: Bool) -> Bool {
-        isProduction && boughtOnMac && originalVersion.compare(firstFreeVersion, options: .numeric) == .orderedAscending
+        guard isProduction, boughtOnMac else { return false }
+        return compareVersions(originalVersion, firstFreeVersion) == .orderedAscending
+    }
+
+    /// Version comparison for marketing versions. Unlike lexical comparison this
+    /// treats 2026.10 as newer than 2026.2 and rejects malformed acquisition data.
+    public static func compareVersions(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        func components(_ value: String) -> [Int]? {
+            let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+            guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && Int($0) != nil }) else { return nil }
+            return parts.map { Int($0)! }
+        }
+        guard let left = components(lhs), let right = components(rhs) else { return .orderedSame }
+        for index in 0..<max(left.count, right.count) {
+            let l = index < left.count ? left[index] : 0
+            let r = index < right.count ? right[index] : 0
+            if l != r { return l < r ? .orderedAscending : .orderedDescending }
+        }
+        return .orderedSame
     }
 
     /// The one that is free: once chosen it never changes. Several without a choice,

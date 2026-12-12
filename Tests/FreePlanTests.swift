@@ -16,6 +16,13 @@ final class FreePlanTests: XCTestCase {
         XCTAssertFalse(bought("1.0", production: false))
     }
 
+    func testMarketingVersionsUseNumericComparisonAndRejectMalformedValues() {
+        XCTAssertEqual(FreePlan.compareVersions("2026.10", "2026.2"), .orderedDescending)
+        XCTAssertEqual(FreePlan.compareVersions("2026.2.0", "2026.2"), .orderedSame)
+        XCTAssertEqual(FreePlan.compareVersions("not-a-version", "2026.2"), .orderedSame)
+        XCTAssertFalse(FreePlan.boughtOneTimeVersion(originalVersion: "not-a-version", boughtOnMac: true, isProduction: true))
+    }
+
     func testTheFreeRepositoryNeverChanges() {
         func canAdd(_ key: String?, _ existing: [String], chosen: String?) -> Bool {
             FreePlan.canAdd(key, to: existing, chosen: chosen)
