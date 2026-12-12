@@ -637,11 +637,19 @@ private extension GitService {
     }
 
     func loadBranchNames(in url: URL, namespace: String) throws -> [String] {
-        let output = try runGit(["for-each-ref", "--format=%(refname:short)", namespace], in: url)
+        // Full names, because Git shortens `refs/remotes/origin/HEAD` to just `origin`.
+        // That reference is symbolic and points at a branch already in the list, while a
+        // real branch may well be called `origin`, so skip by kind and not by name.
+        let output = try runGit(["for-each-ref", "--format=%(refname)%09%(symref)", namespace], in: url)
         return output
             .split(whereSeparator: \.isNewline)
-            .map { normalizedBranchName(String($0)) }
-            .filter { !$0.isEmpty && $0 != "HEAD" }
+            .compactMap { line -> String? in
+                let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+                guard fields.count == 2, fields[1].isEmpty, fields[0].hasPrefix(namespace + "/") else {
+                    return nil
+                }
+                return String(fields[0].dropFirst(namespace.count + 1))
+            }
     }
 
     func loadCommits(
