@@ -44,8 +44,6 @@ struct SettingsView: View {
                     AgentSettingsView(controller: agents)
                 case .pro:
                     subscription
-                case .developerTools:
-                    DeveloperToolsDashboardView()
                 case .general:
                     GeneralSettingsView(store: store)
                 }
@@ -95,7 +93,7 @@ struct SettingsView: View {
 }
 
 private enum SettingsPane: String, CaseIterable, Identifiable {
-    case accounts, appStore, repositories, agents, pro, developerTools, general
+    case accounts, appStore, repositories, agents, pro, general
 
     var id: String { rawValue }
 
@@ -106,7 +104,6 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .repositories: "Repositories"
         case .agents: "Agents"
         case .pro: "Branches Pro"
-        case .developerTools: "Developer Tools"
         case .general: "General"
         }
     }
@@ -118,7 +115,6 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .repositories: "folder"
         case .agents: "point.3.connected.trianglepath.dotted"
         case .pro: "sparkles"
-        case .developerTools: "wrench.and.screwdriver"
         case .general: "gearshape"
         }
     }
@@ -130,7 +126,6 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .repositories: .orange
         case .agents: .teal
         case .pro: .purple
-        case .developerTools: .mint
         case .general: .gray
         }
     }

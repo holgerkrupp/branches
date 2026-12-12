@@ -19,6 +19,7 @@ struct MobileRootView: View {
     @State private var appsError: String?
     @State private var newGroupFor: SidebarItem?
     @State private var newGroupName = ""
+    @State private var showsOnboarding = false
 
     init(releases: ReleaseStore, subscriptionManager: SubscriptionManager) {
         self.releases = releases
@@ -53,6 +54,13 @@ struct MobileRootView: View {
         }
         .sheet(isPresented: $showsSettings) {
             MobileSettingsView(model: model, subscriptionManager: subscriptionManager)
+        }
+        .sheet(isPresented: $showsOnboarding) {
+            BranchesOnboardingView(releases: releases, onFinished: { showsOnboarding = false }, onGitConnected: {
+                await model.refresh()
+            }, onAppStoreConnected: {
+                await model.refresh()
+            })
         }
         .sheet(isPresented: $subscriptionManager.isPaywallPresented, onDismiss: subscriptionManager.dismissPaywall) {
             SubscriptionPaywallView(subscriptionManager: subscriptionManager)
@@ -153,7 +161,10 @@ struct MobileRootView: View {
                 }
             }
         }
-        .task { await loadApps() }
+        .task {
+            showsOnboarding = !AppPreferences.onboardingCompleted
+            await loadApps()
+        }
     }
 
     private func row(_ item: SidebarItem, value: Double?) -> some View {
