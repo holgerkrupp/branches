@@ -40,6 +40,67 @@ nonisolated public struct RemoteComment: Hashable, Sendable, Identifiable {
     public let created: Date?
 }
 
+nonisolated public struct RemotePullRequest: Hashable, Sendable, Identifiable {
+    public let number: Int
+    public let title: String
+    public let isOpen: Bool
+    public let isDraft: Bool
+    public let body: String
+    public let author: String
+    public let labels: [String]
+    public let created: Date?
+    public let updated: Date?
+    public let webURL: URL
+
+    public var id: Int { number }
+}
+
+nonisolated public struct RemoteRelease: Hashable, Sendable {
+    public let tag: String
+    public let name: String
+    public let body: String
+    public let isDraft: Bool
+    public let isPrerelease: Bool
+    public let date: Date?
+    public let webURL: URL?
+}
+
+/// Whether issues can be added to a repository.
+nonisolated public struct RemoteIssueTarget: Hashable, Sendable {
+    public let description: String
+    public let isArchived: Bool
+    public let issuesEnabled: Bool
+    /// `nil` when the server does not say.
+    public let canLabel: Bool?
+
+    public init(description: String, isArchived: Bool, issuesEnabled: Bool, canLabel: Bool?) {
+        self.description = description
+        self.isArchived = isArchived
+        self.issuesEnabled = issuesEnabled
+        self.canLabel = canLabel
+    }
+}
+
+nonisolated public struct RemoteLabelOption: Hashable, Sendable, Identifiable {
+    public let id: Int
+    public let name: String
+
+    public init(id: Int, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+nonisolated public struct RemoteAssignee: Hashable, Sendable, Identifiable {
+    public let id: Int
+    public let login: String
+
+    public init(id: Int, login: String) {
+        self.id = id
+        self.login = login
+    }
+}
+
 /// History read from the server, for devices without a local copy.
 nonisolated public struct RemoteCommit: Hashable, Sendable, Identifiable {
     public let sha: String
@@ -108,7 +169,7 @@ nonisolated public struct GitProviderClient: Sendable {
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
-    private func request(_ method: String, _ path: String, body: [String: String]? = nil) throws -> URLRequest {
+    private func request(_ method: String, _ path: String, body: (any Encodable)? = nil) throws -> URLRequest {
         guard let url = URL(string: host.apiURL + path) else { throw GitProviderError.invalidResponse(host.name) }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -141,7 +202,7 @@ nonisolated public struct GitProviderClient: Sendable {
 
     /// Every change needs a token with write access.
     @discardableResult
-    private func send(_ method: String, _ path: String, body: [String: String]? = nil) async throws -> Data {
+    private func send(_ method: String, _ path: String, body: (any Encodable)? = nil) async throws -> Data {
         guard token != nil else { throw GitProviderError.signInRequired(host.name) }
         let (data, status) = try await transport.send(try request(method, path, body: body))
         switch status {
@@ -441,8 +502,44 @@ nonisolated public struct GitProviderClient: Sendable {
     private var textField: String { kind == .gitlab ? "description" : "body" }
     private var updateMethod: String { kind == .gitlab ? "PUT" : "PATCH" }
 
-    public func createIssue(_ path: String, title: String, body: String) async throws -> RemoteIssue {
-        try changedIssue(try await send("POST", "\(repositoryPath(path))/issues", body: ["title": title, textField: body]))
+    /// Labels and assignees are named differently by every kind of server. Without
+    /// the right to set them, GitHub creates the issue and drops them.
+    public func createIssue(
+        _ path: String,
+        title: String,
+        body: String,
+        labels: [RemoteLabelOption] = [],
+        assignees: [RemoteAssignee] = []
+    ) async throws -> RemoteIssue {
+        var fields: [String: Field] = ["title": .text(title), textField: .text(body)]
+        if !labels.isEmpty {
+            switch kind {
+            case .github: fields["labels"] = .texts(labels.map(\.name))
+            case .gitlab: fields["labels"] = .text(labels.map(\.name).joined(separator: ","))
+            case .gitea: fields["labels"] = .numbers(labels.map(\.id))
+            }
+        }
+        if !assignees.isEmpty {
+            if kind == .gitlab {
+                fields["assignee_ids"] = .numbers(assignees.map(\.id))
+            } else {
+                fields["assignees"] = .texts(assignees.map(\.login))
+            }
+        }
+        return try changedIssue(try await send("POST", "\(repositoryPath(path))/issues", body: fields))
+    }
+
+    private enum Field: Encodable {
+        case text(String), texts([String]), numbers([Int])
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch self {
+            case let .text(value): try container.encode(value)
+            case let .texts(value): try container.encode(value)
+            case let .numbers(value): try container.encode(value)
+            }
+        }
     }
 
     /// `nil` keeps what the server has, so parallel edits of the other field survive.
@@ -463,6 +560,151 @@ nonisolated public struct GitProviderClient: Sendable {
     public func addComment(_ path: String, issue: Int, body: String) async throws {
         let collection = kind == .gitlab ? "notes" : "comments"
         try await send("POST", "\(repositoryPath(path))/issues/\(issue)/\(collection)", body: ["body": body])
+    }
+
+    // MARK: - Single items, pull requests and releases
+
+    /// `nil` when the number belongs to a pull request.
+    public func issue(_ path: String, number: Int) async throws -> RemoteIssue? {
+        issue(try await get("\(repositoryPath(path))/issues/\(number)", as: IssueDTO.self))
+    }
+
+    private struct PullDTO: Decodable {
+        struct Label: Decodable { let name: String }
+        let number: Int?
+        let iid: Int?
+        let title: String
+        let state: String
+        let draft: Bool?
+        let body: String?
+        let description: String?
+        let user: Person?
+        let author: Person?
+        let labels: [Label]?
+        let created_at: String?
+        let updated_at: String?
+        let html_url: String?
+        let web_url: String?
+    }
+
+    private func pull(_ dto: PullDTO) -> RemotePullRequest? {
+        guard let number = dto.iid ?? dto.number,
+              let address = (dto.web_url ?? dto.html_url).flatMap(URL.init(string:)) else { return nil }
+        return RemotePullRequest(
+            number: number,
+            title: dto.title,
+            isOpen: dto.state == "open" || dto.state == "opened",
+            isDraft: dto.draft ?? false,
+            body: dto.description ?? dto.body ?? "",
+            author: (dto.author ?? dto.user)?.name ?? "Unknown",
+            labels: (dto.labels ?? []).map(\.name),
+            created: Self.date(dto.created_at),
+            updated: Self.date(dto.updated_at),
+            webURL: address
+        )
+    }
+
+    private var pullCollection: String { kind == .gitlab ? "merge_requests" : "pulls" }
+
+    /// The first page, most recently updated first.
+    public func pullRequests(_ path: String, open: Bool) async throws -> [RemotePullRequest] {
+        let query: String
+        switch kind {
+        case .github: query = "state=\(open ? "open" : "closed")&sort=updated&direction=desc"
+        case .gitlab: query = "state=\(open ? "opened" : "closed")&order_by=updated_at&with_labels_details=true"
+        case .gitea: query = "state=\(open ? "open" : "closed")&sort=recentupdate"
+        }
+        return try await get("\(repositoryPath(path))/\(pullCollection)?\(query)&\(limit)", as: [PullDTO].self).compactMap(pull)
+    }
+
+    public func pullRequest(_ path: String, number: Int) async throws -> RemotePullRequest? {
+        pull(try await get("\(repositoryPath(path))/\(pullCollection)/\(number)", as: PullDTO.self))
+    }
+
+    /// The conversation on a pull request, without comments on single lines.
+    public func pullRequestComments(_ path: String, number: Int) async throws -> [RemoteComment] {
+        kind == .gitlab
+            ? try await comments(path, at: "\(repositoryPath(path))/merge_requests/\(number)/notes?sort=asc&order_by=created_at")
+            : try await comments(path, issue: number)
+    }
+
+    /// The newest releases.
+    public func releases(_ path: String) async throws -> [RemoteRelease] {
+        struct DTO: Decodable {
+            struct Links: Decodable { let `self`: String? }
+            let tag_name: String
+            let name: String?
+            let body: String?
+            let description: String?
+            let draft: Bool?
+            let prerelease: Bool?
+            let upcoming_release: Bool?
+            let published_at: String?
+            let released_at: String?
+            let html_url: String?
+            let _links: Links?
+        }
+        return try await get("\(repositoryPath(path))/releases?\(kind == .gitea ? "limit=10" : "per_page=10")", as: [DTO].self).map {
+            RemoteRelease(
+                tag: $0.tag_name,
+                name: $0.name ?? $0.tag_name,
+                body: $0.description ?? $0.body ?? "",
+                isDraft: $0.draft ?? false,
+                isPrerelease: $0.prerelease ?? $0.upcoming_release ?? false,
+                date: Self.date($0.released_at ?? $0.published_at),
+                webURL: ($0.html_url ?? $0._links?.`self`).flatMap(URL.init(string:))
+            )
+        }
+    }
+
+    // MARK: - What a new issue may carry
+
+    public func issueTarget(_ path: String) async throws -> RemoteIssueTarget {
+        struct DTO: Decodable {
+            struct Permissions: Decodable {
+                struct Access: Decodable { let access_level: Int? }
+                let push: Bool?
+                let triage: Bool?
+                let admin: Bool?
+                let project_access: Access?
+                let group_access: Access?
+            }
+            let description: String?
+            let archived: Bool?
+            let has_issues: Bool?
+            let issues_enabled: Bool?
+            let permissions: Permissions?
+        }
+        let found = try await get(repositoryPath(path), as: DTO.self)
+        var canLabel: Bool?
+        if let permissions = found.permissions {
+            if kind == .gitlab {
+                // Reporters and above may set labels and assignees.
+                let level = max(permissions.project_access?.access_level ?? 0, permissions.group_access?.access_level ?? 0)
+                canLabel = level >= 20
+            } else {
+                canLabel = permissions.push == true || permissions.triage == true || permissions.admin == true
+            }
+        }
+        return RemoteIssueTarget(
+            description: found.description ?? "",
+            isArchived: found.archived ?? false,
+            issuesEnabled: found.has_issues ?? found.issues_enabled ?? true,
+            canLabel: canLabel
+        )
+    }
+
+    public func labels(_ path: String) async throws -> [RemoteLabelOption] {
+        struct DTO: Decodable { let id: Int; let name: String }
+        return try await pages("\(repositoryPath(path))/labels", of: DTO.self, maximum: 3)
+            .map { RemoteLabelOption(id: $0.id, name: $0.name) }
+    }
+
+    public func assignees(_ path: String) async throws -> [RemoteAssignee] {
+        struct DTO: Decodable { let id: Int; let login: String?; let username: String? }
+        let collection = kind == .gitlab ? "members/all" : "assignees"
+        return try await pages("\(repositoryPath(path))/\(collection)", of: DTO.self, maximum: 3)
+            .compactMap { found in (found.login ?? found.username).map { RemoteAssignee(id: found.id, login: $0) } }
     }
 
     // MARK: - Project files
@@ -530,6 +772,13 @@ nonisolated public struct GitProviderClient: Sendable {
     }
 
     public func comments(_ path: String, issue: Int) async throws -> [RemoteComment] {
+        let address = kind == .gitlab
+            ? "\(repositoryPath(path))/issues/\(issue)/notes?sort=asc&order_by=created_at"
+            : "\(repositoryPath(path))/issues/\(issue)/comments"
+        return try await comments(path, at: address)
+    }
+
+    private func comments(_ path: String, at address: String) async throws -> [RemoteComment] {
         struct CommentDTO: Decodable {
             let id: Int
             let body: String?
@@ -539,9 +788,6 @@ nonisolated public struct GitProviderClient: Sendable {
             /// GitLab records changes as notes too.
             let system: Bool?
         }
-        let address = kind == .gitlab
-            ? "\(repositoryPath(path))/issues/\(issue)/notes?sort=asc&order_by=created_at"
-            : "\(repositoryPath(path))/issues/\(issue)/comments"
         let separator = address.contains("?") ? "&" : "?"
         return try await get("\(address)\(separator)\(limit)", as: [CommentDTO].self)
             .filter { $0.system != true }

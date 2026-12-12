@@ -78,6 +78,8 @@ final class ReleaseStore {
     /// Sales, ratings and reviews.
     let insights: InsightsStore
 
+    /// The assistant's conversations, kept while the app runs.
+    @ObservationIgnored let assistant = AssistantHub()
     @ObservationIgnored private let secrets: any SecretStore
     @ObservationIgnored private let transport: any HTTPTransport
     @ObservationIgnored private let fileURL: URL
@@ -433,7 +435,8 @@ final class ReleaseStore {
         (state.remoteRepositories ?? []).filter { !(state.hidesForks && $0.isFork) && !(state.hidesArchived && $0.isArchived) }
     }
 
-    private func client(_ host: GitHost) -> GitProviderClient {
+    /// The signed-in connection to a server. The token stays inside it.
+    func client(_ host: GitHost) -> GitProviderClient {
         GitProviderClient(host: host, token: secrets.read(Secret.token(host)), transport: transport)
     }
 
@@ -519,6 +522,7 @@ final class ReleaseStore {
 
     /// Drops everything fetched with a token that is gone.
     private func forget(_ host: GitHost) {
+        assistant.reset()
         state.logins?[host.name] = nil
         if host.name == "github.com" { state.githubLogin = nil }
         state.remoteRepositories?.removeAll { $0.host == host.name }
@@ -595,8 +599,11 @@ final class ReleaseStore {
         }
     }
 
-    func createIssue(_ ref: RemoteRef, title: String, body: String) async throws -> RemoteIssue {
-        let issue = try await client(ref.host).createIssue(ref.path, title: title, body: body)
+    func createIssue(
+        _ ref: RemoteRef, title: String, body: String,
+        labels: [RemoteLabelOption] = [], assignees: [RemoteAssignee] = []
+    ) async throws -> RemoteIssue {
+        let issue = try await client(ref.host).createIssue(ref.path, title: title, body: body, labels: labels, assignees: assignees)
         apply(issue, to: ref)
         return issue
     }

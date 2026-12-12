@@ -43,6 +43,7 @@ struct DashboardView: View {
                     }
                 }
             }
+            assistant
             revenue
             attention
             nextSteps
@@ -57,6 +58,18 @@ struct DashboardView: View {
                 .disabled(isLoading)
         }
         .task(id: "\(items.count) \(appItems.count)") { await load(again: false) }
+    }
+
+    private var assistant: some View {
+        var seen: Set<String> = []
+        let repositories = hostedItems.compactMap { $0.item.repository.flatMap(releases.assistantRepository) }
+            .filter { seen.insert($0.key).inserted }
+        return Section("Assistant") {
+            AssistantButton(releases: releases, repositories: repositories, id: "dashboard")
+            if repositories.isEmpty {
+                Text("Sign in to your Git accounts in Settings to ask about your repositories.").foregroundStyle(.secondary)
+            }
+        }
     }
 
     // MARK: - Loading

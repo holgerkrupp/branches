@@ -13,6 +13,12 @@ struct OverviewView: View {
 
     var body: some View {
         SectionColumns {
+            if let assistant = releases.assistantRepository(repository) {
+                Section("Assistant") {
+                    AssistantButton(releases: releases, repositories: [assistant], id: assistant.key)
+                }
+            }
+
             if let mapping = releases.mapping(for: repository) {
                 AppStorePanelView(releases: releases, repository: repository, mapping: mapping, onEdit: {
                     isEditingMapping = true
