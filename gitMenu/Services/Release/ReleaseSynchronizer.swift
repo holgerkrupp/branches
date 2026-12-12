@@ -21,10 +21,14 @@ nonisolated public struct ReleaseSynchronizer: Sendable {
     }
 
     /// Requests are made only for the given mappings: no links, no network traffic.
+    ///
+    /// `previous` must stay `consuming`: callers pass stored state that may be replaced
+    /// while a request is pending. Borrowed, optimized builds passed it without a retain
+    /// and crashed reading the freed dictionary.
     @concurrent
     public func synchronize(
         _ mappings: [String: AppStoreMapping],
-        previous: [String: AppStoreStatus],
+        previous: consuming [String: AppStoreStatus],
         now: Date = Date()
     ) async -> Result {
         var result = Result()
