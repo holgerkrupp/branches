@@ -26,6 +26,17 @@ let package = Package(
             exclude: ["AppIconLocator.swift", "AppPreferences.swift", "CloudLibrary.swift", "CommandKeyMonitor.swift", "PanelBackground.swift", "PersistedWindowSize.swift", "ReleaseTagPrompt.swift", "RemoteRepositoryPrompt.swift", "RepositoryOpenPanel.swift", "RepositoryWebLinks.swift", "TextInputPrompt.swift"], sources: ["KeychainStore.swift"]),
         .target(name: "MCPServices", dependencies: ["ReleaseServices", "LibraryServices"], path: "gitMenu/Services/MCP"),
         .target(name: "AssistantServices", dependencies: ["ReleaseServices"], path: "gitMenu/Services/Assistant"),
+        .target(
+            name: "ESASubscriptionsKit",
+            path: "Packages/ESASubscriptionsKit/Sources",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(
+            name: "ESASubscriptionsKitTests",
+            dependencies: ["ESASubscriptionsKit"],
+            path: "Packages/ESASubscriptionsKit/Tests",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
         .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices", "LibraryServices", "MCPServices", "KeychainStorage", "AssistantServices"], path: "Tests")
     ],
     swiftLanguageModes: [.v5]

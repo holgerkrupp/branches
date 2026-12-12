@@ -216,7 +216,7 @@ final class StoreMCPWorkspace: MCPWorkspace {
 
     func createIssue(_ id: String, title: String, body: String) async throws -> MCPIssue {
         try requirePro()
-        describe(try await releases.createIssue(remote(id), title: title, body: body))
+        return describe(try await releases.createIssue(remote(id), title: title, body: body))
     }
 
     func comment(_ id: String, number: Int, body: String) async throws {
@@ -226,7 +226,7 @@ final class StoreMCPWorkspace: MCPWorkspace {
 
     func setIssue(_ id: String, number: Int, open: Bool) async throws -> MCPIssue {
         try requirePro()
-        describe(try await releases.setIssueOpen(remote(id), number: number, open: open))
+        return describe(try await releases.setIssueOpen(remote(id), number: number, open: open))
     }
 }
 #endif
