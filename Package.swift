@@ -22,7 +22,8 @@ let package = Package(
         ),
         .target(name: "ReleaseServices", dependencies: ["ArchitectureServices"], path: "gitMenu/Services/Release"),
         .target(name: "LibraryServices", dependencies: ["ReleaseServices"], path: "gitMenu/Services/Library"),
-        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices", "LibraryServices"], path: "Tests")
+        .target(name: "MCPServices", dependencies: ["ReleaseServices", "LibraryServices"], path: "gitMenu/Services/MCP"),
+        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices", "LibraryServices", "MCPServices"], path: "Tests")
     ],
     swiftLanguageModes: [.v5]
 )

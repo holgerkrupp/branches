@@ -5,6 +5,7 @@ import SwiftUI
 struct MenuBarGitApp: App {
     @State private var store: GitMenuStore
     @State private var subscriptionManager: SubscriptionManager
+    @State private var agents: MCPController
 
     init() {
         let persistedData = UserDefaults.standard.data(forKey: GitMenuStore.repositoriesKey)
@@ -18,15 +19,18 @@ struct MenuBarGitApp: App {
         if let accounts = UserDefaults.standard.data(forKey: accountsKey), releases.importLegacyAccounts(accounts) {
             UserDefaults.standard.removeObject(forKey: accountsKey)
         }
-        _store = State(
-            initialValue: GitMenuStore(
-                service: GitService.mock,
-                subscriptionManager: subscriptionManager,
-                persistedRepositoriesData: persistedData,
-                releases: releases
-            )
+        let store = GitMenuStore(
+            service: GitService.mock,
+            subscriptionManager: subscriptionManager,
+            persistedRepositoriesData: persistedData,
+            releases: releases
         )
+        let agents = MCPController(store: store, subscriptionManager: subscriptionManager)
+        _store = State(initialValue: store)
         _subscriptionManager = State(initialValue: subscriptionManager)
+        _agents = State(initialValue: agents)
+        // Does nothing unless the user turned it on; no window has to be open.
+        Task { agents.start() }
     }
 
     var body: some Scene {
@@ -66,7 +70,8 @@ struct MenuBarGitApp: App {
         Settings {
             SettingsView(
                 store: store,
-                subscriptionManager: subscriptionManager
+                subscriptionManager: subscriptionManager,
+                agents: agents
             )
             .managesActivationPolicy()
         }

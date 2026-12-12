@@ -6,6 +6,7 @@ import SwiftUI
 struct SettingsView: View {
     let store: GitMenuStore
     @Bindable var subscriptionManager: SubscriptionManager
+    let agents: MCPController
 
     @AppStorage("settings.selectedPane") private var paneName = SettingsPane.accounts.rawValue
 
@@ -39,6 +40,8 @@ struct SettingsView: View {
                     }
                 case .repositories:
                     RepositorySettingsView(store: store, subscriptionManager: subscriptionManager)
+                case .agents:
+                    AgentSettingsView(controller: agents)
                 case .pro:
                     subscription
                 case .general:
@@ -90,7 +93,7 @@ struct SettingsView: View {
 }
 
 private enum SettingsPane: String, CaseIterable, Identifiable {
-    case accounts, appStore, repositories, pro, general
+    case accounts, appStore, repositories, agents, pro, general
 
     var id: String { rawValue }
 
@@ -99,6 +102,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .accounts: "Git Accounts"
         case .appStore: "App Store Connect"
         case .repositories: "Repositories"
+        case .agents: "Agents"
         case .pro: "Branches Pro"
         case .general: "General"
         }
@@ -109,6 +113,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .accounts: "person.crop.circle"
         case .appStore: "app.badge"
         case .repositories: "folder"
+        case .agents: "point.3.connected.trianglepath.dotted"
         case .pro: "sparkles"
         case .general: "gearshape"
         }
@@ -119,6 +124,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .accounts: .indigo
         case .appStore: .blue
         case .repositories: .orange
+        case .agents: .teal
         case .pro: .purple
         case .general: .gray
         }
