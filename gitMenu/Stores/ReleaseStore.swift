@@ -13,6 +13,8 @@ final class ReleaseStore {
             host.name == "github.com" ? "github-token" : "git-token:" + host.name
         }
         static let appStore = "app-store-connect"
+        static let hosts = "git-hosts"
+        static let vendor = "app-store-vendor"
     }
 
     private struct State: Codable {
@@ -27,6 +29,8 @@ final class ReleaseStore {
         var logins: [String: String]?
         /// The user's own servers.
         var customHosts: [GitHost]?
+        /// Set once the servers have been merged with those of the other devices.
+        var sharesHosts: Bool?
         /// Repositories of the signed-in accounts.
         var remoteRepositories: [RemoteRepository]?
         /// Fork and archive flags by `RemoteRef.id`.
@@ -104,10 +108,71 @@ final class ReleaseStore {
         copyToLibrary()
         reloadFromLibrary()
         library?.observeImports { [weak self] in self?.reloadFromLibrary() }
-        if let credentials = Self.credentials(in: secrets) {
-            appStoreKey = (credentials.issuerID, credentials.keyID)
-        }
         insights.client = { [weak self] in self?.appStoreClient }
+        insights.vendorNumberChanged = { [weak self] number in
+            try? self?.secrets.write(number.isEmpty ? Self.noVendor : number, to: Secret.vendor)
+        }
+        reloadAccounts()
+    }
+
+    // MARK: - Account setup from other devices
+
+    /// Stands for "removed", which a missing item could not tell from "not arrived yet".
+    private static let noVendor = "none"
+
+    /// Takes over what iCloud Keychain brought from another device, and shares what only
+    /// this one has. `true` if an account changed.
+    @discardableResult
+    func reloadAccounts() -> Bool {
+        var changed = false
+
+        let credentials = Self.credentials(in: secrets)
+        if credentials?.issuerID != appStoreKey?.issuerID || credentials?.keyID != appStoreKey?.keyID {
+            // At launch the cached apps belong to the saved key.
+            if appStoreKey != nil { clearApps() }
+            appStoreKey = credentials.map { ($0.issuerID, $0.keyID) }
+            changed = true
+        } else if credentials == nil, state.apps != nil {
+            // Removed on another device while the app was not running.
+            clearApps()
+        }
+
+        if let number = secrets.read(Secret.vendor) {
+            insights.vendorNumber = number
+        } else if !insights.vendorNumber.isEmpty {
+            try? secrets.write(insights.vendorNumber, to: Secret.vendor)
+        }
+
+        let local = state.customHosts ?? []
+        if let shared = secrets.read(Secret.hosts).flatMap({ try? JSONDecoder().decode([GitHost].self, from: Data($0.utf8)) }) {
+            // The first time, servers added on either device are kept.
+            let merged = state.sharesHosts == true ? shared : shared + local.filter { host in !shared.contains { $0.name == host.name } }
+            if merged != local || state.sharesHosts != true {
+                for host in local where !merged.contains(where: { $0.name == host.name }) { forget(host) }
+                state.customHosts = merged
+                state.sharesHosts = true
+                GitHost.register(merged)
+                if merged != shared { shareHosts() }
+                save()
+                changed = changed || merged != local
+            }
+        } else if !local.isEmpty {
+            shareHosts()
+            state.sharesHosts = true
+            save()
+        }
+
+        for host in hosts {
+            let hasToken = secrets.read(Secret.token(host)) != nil
+            if hasToken != (login(for: host) != nil) { changed = true }
+            if !hasToken, login(for: host) != nil { forget(host) }
+        }
+        return changed
+    }
+
+    private func shareHosts() {
+        guard let data = try? JSONEncoder().encode(state.customHosts ?? []) else { return }
+        try? secrets.write(String(decoding: data, as: UTF8.self), to: Secret.hosts)
     }
 
     // MARK: - Library
@@ -376,6 +441,7 @@ final class ReleaseStore {
         guard let host = GitHost.custom(kind: kind, address: address), !hosts.contains(where: { $0.name == host.name }) else { return false }
         state.customHosts = (state.customHosts ?? []) + [host]
         GitHost.register(state.customHosts ?? [])
+        shareHosts()
         save()
         return true
     }
@@ -384,6 +450,7 @@ final class ReleaseStore {
         signOut(host)
         state.customHosts?.removeAll { $0 == host }
         GitHost.register(state.customHosts ?? [])
+        shareHosts()
         save()
     }
 
@@ -414,6 +481,7 @@ final class ReleaseStore {
                 if !hosts.contains(host) {
                     state.customHosts = (state.customHosts ?? []) + [host]
                     GitHost.register(state.customHosts ?? [])
+                    shareHosts()
                 }
                 // The account name is filled in by the next refresh.
                 if login(for: host) == nil { state.logins = (state.logins ?? [:]).merging([host.name: ""]) { old, _ in old } }
@@ -443,20 +511,26 @@ final class ReleaseStore {
     func signOut(_ host: GitHost) {
         do {
             try secrets.write(nil, to: Secret.token(host))
-            state.logins?[host.name] = nil
-            if host.name == "github.com" { state.githubLogin = nil }
-            state.remoteRepositories?.removeAll { $0.host == host.name }
-            state.remoteMetadata = state.remoteMetadata?.filter { $0.value.host != host.name }
-            issueLists = issueLists.filter { !$0.key.hasPrefix(host.name + "/") }
-            hostErrors[host.name] = nil
-            save()
+            forget(host)
         } catch {
             hostErrors[host.name] = error.localizedDescription
         }
     }
 
+    /// Drops everything fetched with a token that is gone.
+    private func forget(_ host: GitHost) {
+        state.logins?[host.name] = nil
+        if host.name == "github.com" { state.githubLogin = nil }
+        state.remoteRepositories?.removeAll { $0.host == host.name }
+        state.remoteMetadata = state.remoteMetadata?.filter { $0.value.host != host.name }
+        issueLists = issueLists.filter { !$0.key.hasPrefix(host.name + "/") }
+        hostErrors[host.name] = nil
+        save()
+    }
+
     /// Lists the repositories of every signed-in account and looks up the added ones.
     func refreshHosts(_ repositories: [Repository]) async {
+        reloadAccounts()
         let added = repositories.compactMap(remoteRef)
         for host in hosts where secrets.read(Secret.token(host)) != nil {
             let client = client(host)

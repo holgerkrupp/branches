@@ -22,8 +22,10 @@ let package = Package(
         ),
         .target(name: "ReleaseServices", dependencies: ["ArchitectureServices"], path: "gitMenu/Services/Release"),
         .target(name: "LibraryServices", dependencies: ["ReleaseServices"], path: "gitMenu/Services/Library"),
+        .target(name: "KeychainStorage", path: "gitMenu/Support",
+            exclude: ["AppIconLocator.swift", "AppPreferences.swift", "CloudLibrary.swift", "CommandKeyMonitor.swift", "PanelBackground.swift", "PersistedWindowSize.swift", "ReleaseTagPrompt.swift", "RemoteRepositoryPrompt.swift", "RepositoryOpenPanel.swift", "RepositoryWebLinks.swift", "TextInputPrompt.swift"], sources: ["KeychainStore.swift"]),
         .target(name: "MCPServices", dependencies: ["ReleaseServices", "LibraryServices"], path: "gitMenu/Services/MCP"),
-        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices", "LibraryServices", "MCPServices"], path: "Tests")
+        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices", "LibraryServices", "MCPServices", "KeychainStorage"], path: "Tests")
     ],
     swiftLanguageModes: [.v5]
 )

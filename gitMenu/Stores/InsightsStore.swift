@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Sales, ratings and reviews of the App Store account. Kept on this device only.
+/// Sales, ratings and reviews of the App Store account. Reports stay on this device.
 @MainActor
 @Observable
 final class InsightsStore {
@@ -19,6 +19,8 @@ final class InsightsStore {
     private(set) var ratings: [String: StoreRating] = [:]
 
     @ObservationIgnored var client: () -> AppStoreConnectClient? = { nil }
+    /// Lets the number follow the account to the user's other devices.
+    @ObservationIgnored var vendorNumberChanged: (String) -> Void = { _ in }
     @ObservationIgnored private let transport: any HTTPTransport
     @ObservationIgnored private let fileURL: URL
     @ObservationIgnored private var loads = 0
@@ -56,6 +58,7 @@ final class InsightsStore {
             saved.reports = [:]
             salesError = nil
             save()
+            vendorNumberChanged(value)
         }
     }
 

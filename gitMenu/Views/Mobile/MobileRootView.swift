@@ -10,6 +10,7 @@ struct MobileRootView: View {
     @State private var filter = SidebarFilter.all
     @State private var search = ""
     @State private var selection: SidebarSelection?
+    @Environment(\.scenePhase) private var scenePhase
     /// The view an entry was opened at from the dashboard.
     @State private var openMode = RepositoryDetailMode.overview
     @State private var showsSettings = false
@@ -63,6 +64,12 @@ struct MobileRootView: View {
         }
         // Repositories synced from another device appear after launch.
         .task(id: releases.libraryEntries.map(\.key)) { await model.refresh() }
+        // Accounts set up on the Mac can arrive at any time.
+        .onChange(of: scenePhase) {
+            if scenePhase == .active, releases.reloadAccounts() {
+                Task { await model.refresh() }
+            }
+        }
     }
 
     // MARK: - Sidebar

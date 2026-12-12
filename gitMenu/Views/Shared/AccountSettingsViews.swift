@@ -188,7 +188,7 @@ struct AppStoreConnectSettingsView: View {
         } header: {
             Text("App Store Connect API Key")
         } footer: {
-            Text("Optional. Shows your apps, their release status, sales and reviews. The key is kept in this device’s Keychain.")
+            Text("Optional. Shows your apps, their release status, sales and reviews. The key is kept in the Keychain and reaches your other devices through iCloud Keychain.")
         }
 
         Section {

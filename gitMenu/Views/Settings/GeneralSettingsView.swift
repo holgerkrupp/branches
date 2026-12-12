@@ -37,7 +37,7 @@ struct GeneralSettingsView: View {
         } header: {
             Text("iCloud")
         } footer: {
-            Text("Folders stay on each Mac, and access tokens and keys stay in the Keychain.")
+            Text("Folders stay on each Mac. Access tokens and keys are kept in the Keychain and reach your other devices through iCloud Keychain.")
         }
 
         Section("Architecture") {
