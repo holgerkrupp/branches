@@ -295,7 +295,7 @@ struct MainWindowView: View {
         guard let name = TextInputPrompt.request(
             title: "New Group",
             message: "Enter a name for the group.",
-            placeholder: "Developer Tools",
+            placeholder: "Group name",
             actionTitle: "Create"
         ) else { return }
         let group = RepositoryGroup(name: name)
