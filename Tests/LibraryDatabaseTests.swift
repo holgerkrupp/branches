@@ -54,3 +54,20 @@ final class LibraryDatabaseTests: XCTestCase {
         XCTAssertNil(RepositoryKey.make(webURL: URL(fileURLWithPath: "/tmp/repo")))
     }
 }
+
+@MainActor
+final class PlanStorageTests: XCTestCase {
+    func testPlansAreKeptRenamedAndCleared() throws {
+        let library = try LibraryDatabase.inMemory()
+        let plan = Plan(notes: "Ship it", tasks: [PlanTask(title: "Test"), PlanTask(title: "Done", isDone: true)])
+        library.setPlan(plan, for: "/folder")
+        XCTAssertEqual(library.snapshot().plans["/folder"], plan)
+        XCTAssertEqual(plan.openCount, 1)
+
+        library.rekey("/folder", to: "git:github.com/a/b")
+        XCTAssertEqual(library.snapshot().plans, ["git:github.com/a/b": plan])
+
+        library.setPlan(Plan(), for: "git:github.com/a/b")
+        XCTAssertTrue(library.snapshot().plans.isEmpty)
+    }
+}

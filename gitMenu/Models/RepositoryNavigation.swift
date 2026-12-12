@@ -6,6 +6,7 @@ enum RepositoryDetailMode: String, CaseIterable, Identifiable {
     case architecture = "Architecture"
     case issues = "Issues"
     case reviews = "Reviews"
+    case plan = "Plan"
 
     var id: String { rawValue }
 }

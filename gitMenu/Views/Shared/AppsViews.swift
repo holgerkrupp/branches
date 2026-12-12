@@ -60,7 +60,7 @@ struct AppDetailView: View {
 
     @Environment(\.openURL) private var openURL
     @Environment(SubscriptionManager.self) private var subscriptionManager
-    @State private var showsReviews = false
+    @State private var mode = RepositoryDetailMode.overview
 
     private var linkable: [Repository] {
         repositories
@@ -75,10 +75,10 @@ struct AppDetailView: View {
     var body: some View {
         Group {
             #if os(macOS)
-            if showsReviews, !isLocked {
-                ReviewsPage(releases: releases, app: app)
-            } else {
-                overview
+            switch mode {
+            case .reviews where !isLocked: ReviewsPage(releases: releases, app: app)
+            case .plan: PlanView(releases: releases, appID: app.id)
+            default: overview
             }
             #else
             overview
@@ -86,15 +86,16 @@ struct AppDetailView: View {
         }
         #if os(macOS)
         .toolbar {
-            if !isLocked, releases.hasAppStoreCredentials {
-                ToolbarItem(placement: .principal) {
-                    Picker("View", selection: $showsReviews) {
-                        Text(RepositoryDetailMode.overview.rawValue).tag(false)
-                        Text(RepositoryDetailMode.reviews.rawValue).tag(true)
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: $mode) {
+                    Text(RepositoryDetailMode.overview.rawValue).tag(RepositoryDetailMode.overview)
+                    if !isLocked, releases.hasAppStoreCredentials {
+                        Text(RepositoryDetailMode.reviews.rawValue).tag(RepositoryDetailMode.reviews)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    Text(RepositoryDetailMode.plan.rawValue).tag(RepositoryDetailMode.plan)
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
         }
         #endif
@@ -123,7 +124,7 @@ struct AppDetailView: View {
                 }
                 #if os(macOS)
                 if !isLocked, releases.hasAppStoreCredentials {
-                    RatingLine(releases: releases, appID: app.id) { showsReviews = true }
+                    RatingLine(releases: releases, appID: app.id) { mode = .reviews }
                 }
                 #endif
                 AdaptiveStack {
@@ -145,6 +146,15 @@ struct AppDetailView: View {
                     }
                 }
             }
+
+            #if os(iOS)
+            Section {
+                NavigationLink("Plan") {
+                    PlanView(releases: releases, appID: app.id).navigationTitle("Plan")
+                }
+                .badge(releases.plan(for: nil, appID: app.id).openCount)
+            }
+            #endif
 
             if !isLocked {
                 AppInsightsSections(releases: releases, appID: app.id)

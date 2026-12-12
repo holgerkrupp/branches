@@ -19,6 +19,7 @@ final class ReleaseStore {
         var mappings: [String: AppStoreMapping] = [:]
         var statuses: [String: AppStoreStatus] = [:]
         var hidden: Set<String> = []
+        var plans: [String: Plan]?
         var hidesForks = false
         var hidesArchived = false
         var githubLogin: String?
@@ -77,6 +78,8 @@ final class ReleaseStore {
     @ObservationIgnored private let transport: any HTTPTransport
     @ObservationIgnored private let fileURL: URL
     @ObservationIgnored private var unshippedTask: Task<Void, Never>?
+    @ObservationIgnored private var planSave: Task<Void, Never>?
+    @ObservationIgnored private var unsavedPlans: Set<String> = []
     @ObservationIgnored private let library: LibraryDatabase?
 
     init(
@@ -127,12 +130,15 @@ final class ReleaseStore {
     }
 
     private func reloadFromLibrary() {
+        // An import must not replace what was just typed.
+        flushPlans()
         guard let snapshot = library?.snapshot(), !snapshot.isEmpty else { return }
         libraryEntries = snapshot.entries
         state.mappings = snapshot.mappings
         state.statuses = snapshot.statuses
         state.hidden = snapshot.hidden
         state.groups = snapshot.groups
+        state.plans = snapshot.plans
         state.hidesForks = snapshot.hidesForks
         state.hidesArchived = snapshot.hidesArchived
         save()
@@ -144,7 +150,7 @@ final class ReleaseStore {
         openKeys = Set(repositories.map(\.stableKey))
         for repository in repositories where repository.stableKey != repository.pathKey {
             let old = repository.pathKey, new = repository.stableKey
-            guard state.mappings[old] != nil || state.hidden.contains(old) || groups.contains(where: { $0.members.contains(old) })
+            guard state.mappings[old] != nil || state.hidden.contains(old) || state.plans?[old] != nil || groups.contains(where: { $0.members.contains(old) })
                     || libraryEntries.contains(where: { $0.key == old }) else { continue }
             if state.mappings[new] == nil {
                 state.mappings[new] = state.mappings[old]
@@ -153,6 +159,7 @@ final class ReleaseStore {
             state.mappings[old] = nil
             state.statuses[old] = nil
             if state.hidden.remove(old) != nil { state.hidden.insert(new) }
+            if let plan = state.plans?.removeValue(forKey: old), state.plans?[new] == nil { state.plans?[new] = plan }
             var moved = groups
             for index in moved.indices where moved[index].members.remove(old) != nil {
                 moved[index].members.insert(new)
@@ -236,6 +243,41 @@ final class ReleaseStore {
     func setHidden(_ hidden: Bool, for repository: Repository) {
         if hidden { state.hidden.insert(repository.stableKey) } else { state.hidden.remove(repository.stableKey) }
         library?.setHidden(hidden, for: repository.stableKey)
+        save()
+    }
+
+    // MARK: - Plans
+
+    /// A plan written for an app moves along once the app is linked to a repository.
+    func plan(for repository: Repository?, appID: String?) -> Plan {
+        let own = repository.flatMap { state.plans?[$0.stableKey] }
+        return own ?? appID.flatMap { state.plans?["app:" + $0] } ?? Plan()
+    }
+
+    func setPlan(_ plan: Plan, for repository: Repository?, appID: String?) {
+        let appKey = appID.map { "app:" + $0 }
+        guard let key = repository?.stableKey ?? appKey, plan != self.plan(for: repository, appID: appID) else { return }
+        store(plan, key: key)
+        if repository != nil, let appKey, state.plans?[appKey] != nil { store(Plan(), key: appKey) }
+        // Notes change with every keystroke, so writing waits for a pause.
+        planSave?.cancel()
+        planSave = Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            if !Task.isCancelled { flushPlans() }
+        }
+    }
+
+    private func store(_ plan: Plan, key: String) {
+        var plans = state.plans ?? [:]
+        plans[key] = plan.isEmpty ? nil : plan
+        state.plans = plans
+        unsavedPlans.insert(key)
+    }
+
+    func flushPlans() {
+        guard !unsavedPlans.isEmpty else { return }
+        for key in unsavedPlans { library?.setPlan(state.plans?[key] ?? Plan(), for: key) }
+        unsavedPlans = []
         save()
     }
 

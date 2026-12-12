@@ -46,3 +46,13 @@ nonisolated final class FilterRecord {
 
     init() {}
 }
+
+@Model
+nonisolated final class PlanRecord {
+    var key: String = ""
+    /// The encoded `Plan`; `nil` once it has been emptied.
+    var planData: Data?
+    var updatedAt: Date = Date.distantPast
+
+    init(key: String) { self.key = key }
+}

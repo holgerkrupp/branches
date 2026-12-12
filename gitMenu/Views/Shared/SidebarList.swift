@@ -250,6 +250,13 @@ struct SidebarItemRow: View {
                 }
             }
             Spacer(minLength: 4)
+            let open = releases.plan(for: item.repository, appID: item.app?.id).openCount
+            if open > 0 {
+                Label("\(open)", systemImage: "checklist")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("\(open) open tasks")
+            }
             if let repository = item.repository {
                 ReleaseBadge(releases: releases, repository: repository)
             }

@@ -29,6 +29,7 @@ nonisolated public struct LibrarySnapshot: Equatable, Sendable {
     public var statuses: [String: AppStoreStatus] = [:]
     public var hidden: Set<String> = []
     public var groups: [RepositoryGroup] = []
+    public var plans: [String: Plan] = [:]
     public var hidesForks = false
     public var hidesArchived = false
 
@@ -49,7 +50,7 @@ nonisolated public enum RepositoryKey {
 /// The synced library. Secrets and security-scoped bookmarks are never stored here.
 @MainActor
 public final class LibraryDatabase {
-    public static let schema = Schema([LibraryEntryRecord.self, PreferenceRecord.self, GroupRecord.self, FilterRecord.self])
+    public static let schema = Schema([LibraryEntryRecord.self, PreferenceRecord.self, GroupRecord.self, FilterRecord.self, PlanRecord.self])
 
     private let container: ModelContainer
     private var observer: (any NSObjectProtocol)?
@@ -101,6 +102,11 @@ public final class LibraryDatabase {
             guard let id = UUID(uuidString: record.groupID) else { return nil }
             let members = record.membersData.flatMap { try? JSONDecoder().decode(Set<String>.self, from: $0) } ?? []
             return RepositoryGroup(id: id, name: record.name, members: members, isCollapsed: record.isCollapsed)
+        }
+
+        seen = []
+        for record in fetch(PlanRecord.self).sorted(by: { $0.updatedAt > $1.updatedAt }) where seen.insert(record.key).inserted {
+            result.plans[record.key] = record.planData.flatMap { try? JSONDecoder().decode(Plan.self, from: $0) }
         }
 
         if let filters = fetch(FilterRecord.self).max(by: { $0.updatedAt < $1.updatedAt }) {
@@ -177,6 +183,16 @@ public final class LibraryDatabase {
         save()
     }
 
+    /// An emptied plan keeps its record, so that the removal syncs too.
+    public func setPlan(_ plan: Plan, for key: String) {
+        let existing = fetch(PlanRecord.self).filter { $0.key == key }
+        guard !plan.isEmpty || !existing.isEmpty else { return }
+        let record = single(existing) { PlanRecord(key: key) }
+        record.planData = plan.isEmpty ? nil : try? JSONEncoder().encode(plan)
+        record.updatedAt = Date()
+        save()
+    }
+
     public func setFilters(hidesForks: Bool, hidesArchived: Bool) {
         let record = single(fetch(FilterRecord.self)) { FilterRecord() }
         record.hidesForks = hidesForks
@@ -192,6 +208,10 @@ public final class LibraryDatabase {
         }
         for record in preferences(old) {
             if preferences(new).isEmpty { record.key = new } else { context.delete(record) }
+        }
+        let plans = fetch(PlanRecord.self)
+        for record in plans where record.key == old {
+            if plans.contains(where: { $0.key == new }) { context.delete(record) } else { record.key = new }
         }
         var groups = snapshot().groups
         for index in groups.indices where groups[index].members.remove(old) != nil {
@@ -241,3 +261,4 @@ extension LibraryEntryRecord: Timestamped {}
 extension PreferenceRecord: Timestamped {}
 extension GroupRecord: Timestamped {}
 extension FilterRecord: Timestamped {}
+extension PlanRecord: Timestamped {}

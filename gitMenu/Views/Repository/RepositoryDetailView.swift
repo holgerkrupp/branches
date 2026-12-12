@@ -25,6 +25,9 @@ struct RepositoryDetailView: View {
     private var content: some View {
         VStack(spacing: 0) {
             switch mode {
+            case .plan:
+                PlanView(releases: store.releases, repository: repository, appID: store.releases.mapping(for: repository)?.appID)
+                    .id(repository.id)
             case .reviews:
                 if let app = reviewedApp {
                     ReviewsPage(releases: store.releases, app: app)
@@ -73,7 +76,7 @@ struct RepositoryDetailView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 switch mode {
-                case .overview, .issues, .reviews:
+                case .overview, .issues, .reviews, .plan:
                     EmptyView()
                 case .history:
                     historyControls
@@ -101,7 +104,7 @@ struct RepositoryDetailView: View {
         switch mode {
         case .issues: return remote != nil
         case .reviews: return reviewedApp != nil
-        case .overview, .history, .architecture: return true
+        case .overview, .history, .architecture, .plan: return true
         }
     }
 

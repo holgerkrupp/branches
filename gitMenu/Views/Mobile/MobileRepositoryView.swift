@@ -20,7 +20,7 @@ struct MobileRepositoryView: View {
         VStack(spacing: 0) {
             Picker("View", selection: $mode) {
                 // Architecture needs a local copy of the repository.
-                ForEach([RepositoryDetailMode.overview, .history, .issues]) { Text($0.rawValue).tag($0) }
+                ForEach([RepositoryDetailMode.overview, .history, .issues, .plan]) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .padding(.horizontal)
@@ -28,6 +28,8 @@ struct MobileRepositoryView: View {
 
             switch mode {
             case .history: history
+            case .plan:
+                PlanView(releases: releases, repository: repository, appID: releases.mapping(for: repository)?.appID)
             case .issues:
                 if let remote {
                     IssuesView(releases: releases, remote: remote)
