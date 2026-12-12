@@ -7,9 +7,30 @@ Use the instructions in the project’s agent file for precedence. Read only the
 - [Human interface guidelines](../hig.md): UI, accessibility, and platform adaptation.
 - [Agentic integration](../agentic.md): App Intents, Siri, discovery, and app skills.
 
-## Project documents
+## Product-wide requirements
 
-No additional project documentation is indexed yet. Add task-specific links here as documents are created.
+- [Privacy and data protection](privacy.md)
+- [Localization and internationalization](localization.md)
+
+## Platforms
+
+- [macOS](platforms/mac.md)
+- [iPhone and iPad](platforms/iphone-ipad.md)
+- [Adaptive iPhone layouts and Duo](platforms/duo.md)
+- [Apple Watch](platforms/watch.md): no Watch target exists.
+
+## System integration
+
+- [App Intents and Shortcuts](integration/app-intents.md)
+- [Spotlight](integration/spotlight.md)
+- [Deep linking](integration/deep-linking.md)
+- [Content sharing and transfer](integration/content-sharing.md)
+- [Files, documents, Finder and Quick Look](integration/files.md)
+- [Widgets, complications and controls](integration/widgets.md)
+- [Notifications and Live Activities](integration/notifications.md)
+- [Handoff](integration/handoff.md)
+- [MCP server](integration/mcp.md): implemented for the Mac; access for local agents.
+- [On-device assistant](assistant.md): chat about repositories and issue drafts.
 
 ## Keeping guidance current
 

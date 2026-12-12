@@ -6,6 +6,20 @@ Last reviewed: 2026-11-11. **Application-neutral guidance for coding agents.** T
 
 Make meaningful app content and actions usable through **Siri, Apple Intelligence, Shortcuts, Spotlight and other system experiences** without bypassing permissions, user confirmation, data integrity, or normal app behavior. The app must remain fully useful without AI or Siri.
 
+## Related guides
+
+This file owns architecture, safety and validation for agentic integration. Read the guide for each surface the work touches:
+
+- [App Intents and Shortcuts](docs/integration/app-intents.md)
+- [Spotlight](docs/integration/spotlight.md)
+- [Deep linking](docs/integration/deep-linking.md): the routes every external entry point shares
+- [Content sharing and transfer](docs/integration/content-sharing.md)
+- [Files, documents, Finder and Quick Look](docs/integration/files.md)
+- [Widgets, complications and controls](docs/integration/widgets.md)
+- [Notifications and Live Activities](docs/integration/notifications.md)
+- [Handoff](docs/integration/handoff.md)
+- [Privacy and data protection](docs/privacy.md) and [localization](docs/localization.md) apply to all of them.
+
 ## Required agent workflow
 
 1. **Discover:** inventory user-recognizable domain entities, actions, search queries, current App Intents, Spotlight integration, deep links, permissions, sharing and UI routes. Identify the top 3–5 useful external workflows, not every internal function.
