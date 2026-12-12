@@ -15,7 +15,9 @@ private struct EntitlementFixture: Sendable {
     var productsAvailable = true
 
     var isPro: Bool {
-        verified && productsAvailable && (source != .free || gracePeriod) && !pending
+        guard verified else { return false }
+        if source == .legacy { return true }
+        return productsAvailable && (source != .free || gracePeriod) && !pending
     }
 
     func permits(_ operation: Operation) -> Bool {
