@@ -26,13 +26,14 @@ struct PlanView: View {
     var body: some View {
         let done = plan.tasks.filter(\.isDone)
 
-        Form {
+        SectionColumns {
             Section("To Do") {
                 ForEach(plan.tasks.filter { !$0.isDone }) { row($0) }
                 HStack {
                     Image(systemName: "plus.circle").foregroundStyle(.secondary).accessibilityHidden(true)
                     TextField("New Task", text: $newTask, prompt: Text("New task"))
                         .labelsHidden()
+                        .textFieldStyle(.plain)
                         .focused($isAdding)
                         .onSubmit(add)
                 }
@@ -55,7 +56,6 @@ struct PlanView: View {
                     .accessibilityLabel("Plan notes")
             }
         }
-        .formStyle(.grouped)
         .onDisappear { releases.flushPlans() }
         .onReceive(NotificationCenter.default.publisher(for: leavingApp)) { _ in releases.flushPlans() }
     }
@@ -81,6 +81,7 @@ struct PlanView: View {
             .buttonStyle(.borderless)
             TextField("Task", text: Binding(get: { task.title }, set: { title in edit(task) { $0.title = title } }), axis: .vertical)
                 .labelsHidden()
+                .textFieldStyle(.plain)
                 .strikethrough(task.isDone)
             Button("Delete Task", systemImage: "trash") { delete(task) }
                 .labelStyle(.iconOnly)

@@ -10,6 +10,8 @@ struct MobileRootView: View {
     @State private var filter = SidebarFilter.all
     @State private var search = ""
     @State private var selection: SidebarSelection?
+    /// The view an entry was opened at from the dashboard.
+    @State private var openMode = RepositoryDetailMode.overview
     @State private var showsSettings = false
     @State private var pendingFirst: RemoteRepository?
     @State private var showsAccounts = false
@@ -82,7 +84,7 @@ struct MobileRootView: View {
         let list = releases.sidebarList(items, search: search, filter: filter, sort: sort, values: values)
         let isNarrowed = !search.isEmpty || filter != .all
 
-        return List(selection: $selection) {
+        return List(selection: Binding(get: { selection }, set: { openMode = .overview; selection = $0 })) {
             Section {
                 Picker("Filter", selection: $filter) {
                     ForEach(SidebarFilter.allCases) { Text($0.rawValue).tag($0) }
@@ -94,6 +96,7 @@ struct MobileRootView: View {
             .selectionDisabled()
 
             Section {
+                NavigationLink(value: SidebarSelection.dashboard) { DashboardRow() }
                 SidebarFolders(releases: releases, list: list, isNarrowed: isNarrowed) { item in
                     row(item, value: item.app.flatMap { values[$0.id] })
                 }
@@ -259,13 +262,26 @@ struct MobileRootView: View {
             .padding(30)
             .navigationTitle(repository.name)
         } else {
-            MobileRepositoryView(releases: releases, repository: repository)
+            MobileRepositoryView(releases: releases, repository: repository, opensWith: openMode)
+        }
+    }
+
+    /// Without hidden apps and repositories the plan does not include.
+    private var dashboardItems: [SidebarItem] {
+        items.filter { item in
+            if let app = item.app, releases.isAppHidden(app.id) { return false }
+            return item.repository.map { !model.isLocked($0, by: subscriptionManager) } ?? true
         }
     }
 
     @ViewBuilder
     private var detail: some View {
         switch selection {
+        case .dashboard:
+            DashboardView(releases: releases, items: dashboardItems) { item, mode in
+                openMode = mode
+                selection = item.id
+            }
         case let .repository(id):
             if let repository = model.added.first(where: { $0.id == id }) {
                 repositoryDetail(repository)
@@ -279,7 +295,7 @@ struct MobileRootView: View {
                     repositoryDetail(repository)
                         .id(id)
                 } else {
-                    AppDetailView(releases: releases, repositories: model.added, app: app)
+                    AppDetailView(releases: releases, repositories: model.added, app: app, opensWith: openMode)
                         .id(id)
                 }
             }

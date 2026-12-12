@@ -12,7 +12,7 @@ struct OverviewView: View {
     private var releases: ReleaseStore { store.releases }
 
     var body: some View {
-        Form {
+        SectionColumns {
             if let mapping = releases.mapping(for: repository) {
                 AppStorePanelView(releases: releases, repository: repository, mapping: mapping, onEdit: {
                     isEditingMapping = true
@@ -55,7 +55,6 @@ struct OverviewView: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .sheet(isPresented: $isEditingMapping) {
             AppStoreMappingSheet(releases: releases, repository: repository)
         }

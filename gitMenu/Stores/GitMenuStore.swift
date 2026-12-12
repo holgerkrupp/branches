@@ -30,6 +30,8 @@ final class GitMenuStore {
     @ObservationIgnored private var activeFetches = 0
     var importProgressText = "Loading repository..."
     var detailMode: RepositoryDetailMode = .overview
+    /// The main window starts with everything at a glance.
+    var showsDashboard = true
     /// `nil` shows the architecture of the current state.
     var architectureRevision: ArchitectureRevision?
     var comparisonRevision: ArchitectureRevision?

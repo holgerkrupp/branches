@@ -10,6 +10,8 @@ struct MainWindowView: View {
     @State private var filter = SidebarFilter.all
     @AppStorage("appSort") private var sort = AppSort.name
     @State private var selectedAppID: String?
+    /// The view an app without a repository was opened at from the dashboard.
+    @State private var appMode = RepositoryDetailMode.overview
     @State private var appsError: String?
     @Environment(\.openSettings) private var openSettings
 
@@ -79,13 +81,18 @@ struct MainWindowView: View {
     private var selection: Binding<SidebarSelection?> {
         Binding(
             get: {
+                if store.showsDashboard { return .dashboard }
                 if let selectedAppID, store.linkedRepository(for: selectedAppID) == nil { return .app(selectedAppID) }
                 let repository = selectedAppID.flatMap { store.linkedRepository(for: $0) } ?? store.selectedRepository
                 return repository.map { .repository($0.id) }
             },
             set: { new in
+                if new != nil { store.showsDashboard = new == .dashboard }
                 switch new {
+                case .dashboard:
+                    selectedAppID = nil
                 case let .app(id):
+                    appMode = .overview
                     selectedAppID = id
                 case let .repository(id):
                     selectedAppID = nil
@@ -104,6 +111,7 @@ struct MainWindowView: View {
         let isNarrowed = !search.isEmpty || filter != .all
 
         return List(selection: selection) {
+            DashboardRow().tag(SidebarSelection.dashboard)
             SidebarFolders(
                 releases: store.releases,
                 list: list,
@@ -159,10 +167,32 @@ struct MainWindowView: View {
         }
     }
 
+    /// Without hidden apps and repositories the plan does not include.
+    private var dashboardItems: [SidebarItem] {
+        items.filter { item in
+            if let app = item.app, store.releases.isAppHidden(app.id) { return false }
+            return item.repository.map { !store.isLocked($0) } ?? true
+        }
+    }
+
+    private func show(_ item: SidebarItem, mode: RepositoryDetailMode) {
+        store.showsDashboard = false
+        if let repository = item.repository {
+            selectedAppID = nil
+            store.selectRepository(repository)
+            store.detailMode = mode
+        } else {
+            appMode = mode
+            selectedAppID = item.app?.id
+        }
+    }
+
     @ViewBuilder
     private var detail: some View {
-        if let app = selectedApp, store.linkedRepository(for: app.id) == nil {
-            AppDetailView(releases: store.releases, repositories: store.visibleRepositories, app: app)
+        if store.showsDashboard {
+            DashboardView(releases: store.releases, items: dashboardItems, open: show)
+        } else if let app = selectedApp, store.linkedRepository(for: app.id) == nil {
+            AppDetailView(releases: store.releases, repositories: store.visibleRepositories, app: app, opensWith: appMode)
                 .id(app.id)
         } else if let repository = selectedApp.flatMap({ store.linkedRepository(for: $0.id) }) ?? store.selectedRepository {
             let appID = store.releases.mapping(for: repository)?.appID

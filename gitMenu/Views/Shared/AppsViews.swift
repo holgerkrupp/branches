@@ -57,6 +57,7 @@ struct AppDetailView: View {
     let releases: ReleaseStore
     let repositories: [Repository]
     let app: AppStoreApp
+    var opensWith = RepositoryDetailMode.overview
 
     @Environment(\.openURL) private var openURL
     @Environment(SubscriptionManager.self) private var subscriptionManager
@@ -100,6 +101,7 @@ struct AppDetailView: View {
         }
         #endif
         .navigationTitle(app.name)
+        .onAppear { mode = opensWith }
         .task(id: isLocked) {
             if !isLocked { await releases.loadStatus(ofApp: app) }
         }
@@ -112,7 +114,7 @@ struct AppDetailView: View {
         let canLink = subscriptionManager.isUnlimited
             || linked.isEmpty && (subscriptionManager.freeAppID ?? app.id) == app.id
 
-        return Form {
+        return SectionColumns {
             Section {
                 HStack(spacing: 12) {
                     AppIconView(url: releases.appIcons[app.id], repository: nil, size: 56)
@@ -178,6 +180,5 @@ struct AppDetailView: View {
                 LockedView(reason: .apps)
             }
         }
-        .formStyle(.grouped)
     }
 }

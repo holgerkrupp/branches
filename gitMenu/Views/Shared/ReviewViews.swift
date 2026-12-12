@@ -103,7 +103,7 @@ struct ReviewsPage: View {
         let loaded = insights.reviews[app.id]
         let reviews = (loaded ?? []).filter { filter == .all || $0.response == nil }
 
-        Form {
+        SectionColumns {
             Section {
                 if let rating = insights.ratings[app.id] {
                     RatingSummary(rating: rating)
@@ -112,8 +112,7 @@ struct ReviewsPage: View {
                     ForEach(ReviewFilter.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-            }
-            Section {
+                .labelsHidden()
                 if let error = insights.reviewErrors[app.id] {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                 } else if loaded == nil {
@@ -121,12 +120,13 @@ struct ReviewsPage: View {
                 } else if reviews.isEmpty {
                     Text(filter == .all ? "No written reviews yet." : "Every review has a reply.").foregroundStyle(.secondary)
                 }
-                ForEach(reviews) { review in
+            }
+            ForEach(reviews) { review in
+                Section {
                     ReviewRow(review: review) { replying = review }
                 }
             }
         }
-        .formStyle(.grouped)
         .task(id: app.id) { await insights.loadReviews(app.id) }
         .sheet(item: $replying) { review in
             ReplyView(releases: releases, appID: app.id, review: review)
@@ -141,7 +141,7 @@ enum ReviewFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-private struct StarsView: View {
+struct StarsView: View {
     let rating: Int
 
     var body: some View {

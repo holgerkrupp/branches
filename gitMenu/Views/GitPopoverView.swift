@@ -276,6 +276,7 @@ struct GitPopoverView: View {
     }
 
     private func openMainWindow() {
+        store.showsDashboard = false
         openWindow(id: "main")
         NSApp.activate()
     }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum SidebarSelection: Hashable {
+    case dashboard
     case repository(UUID)
     /// An app without a repository here.
     case app(String)

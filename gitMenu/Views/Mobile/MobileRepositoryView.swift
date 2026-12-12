@@ -5,6 +5,7 @@ import SwiftUI
 struct MobileRepositoryView: View {
     let releases: ReleaseStore
     let repository: Repository
+    var opensWith = RepositoryDetailMode.overview
 
     @State private var mode = RepositoryDetailMode.overview
     @State private var isEditingMapping = false
@@ -39,6 +40,8 @@ struct MobileRepositoryView: View {
         }
         .navigationTitle(repository.name)
         .navigationBarTitleDisplayMode(.inline)
+        // Reviews are part of the overview here.
+        .onAppear { mode = opensWith == .reviews ? .overview : opensWith }
         .toolbar {
             Link(destination: repository.url) { Label("Open on \(remote?.host.title ?? "the Web")", systemImage: "safari") }
         }
