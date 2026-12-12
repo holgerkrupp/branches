@@ -44,6 +44,7 @@ struct DashboardView: View {
                 }
             }
             assistant
+            DeveloperToolsDashboardView()
             revenue
             attention
             nextSteps
