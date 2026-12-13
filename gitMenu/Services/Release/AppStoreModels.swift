@@ -69,6 +69,8 @@ nonisolated public struct AppStoreMapping: Codable, Hashable, Sendable {
 }
 
 nonisolated public struct AppStoreVersion: Codable, Hashable, Sendable {
+    /// Opaque App Store Connect resource ID. Optional for backwards-compatible caches.
+    public let id: String?
     public let versionString: String
     /// Raw `appVersionState`, for example `IN_REVIEW`.
     public let state: String
@@ -76,7 +78,8 @@ nonisolated public struct AppStoreVersion: Codable, Hashable, Sendable {
     public let buildNumber: String?
     public let uploadedDate: Date?
 
-    public init(versionString: String, state: String, createdDate: Date? = nil, buildNumber: String? = nil, uploadedDate: Date? = nil) {
+    public init(id: String? = nil, versionString: String, state: String, createdDate: Date? = nil, buildNumber: String? = nil, uploadedDate: Date? = nil) {
+        self.id = id
         self.versionString = versionString
         self.state = state
         self.createdDate = createdDate
@@ -106,6 +109,52 @@ nonisolated public struct AppStoreVersion: Codable, Hashable, Sendable {
         case "PENDING_DEVELOPER_RELEASE": return "Pending Developer Release"
         default: return state.split(separator: "_").map { $0.capitalized }.joined(separator: " ")
         }
+    }
+}
+
+nonisolated public struct AppStoreVersionLocalization: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let locale: String
+    public let description: String?
+    public let keywords: String?
+    public let marketingURL: URL?
+    public let promotionalText: String?
+    public let supportURL: URL?
+    public let whatsNew: String?
+
+    public init(id: String, locale: String, description: String? = nil, keywords: String? = nil, marketingURL: URL? = nil, promotionalText: String? = nil, supportURL: URL? = nil, whatsNew: String? = nil) {
+        self.id = id
+        self.locale = locale
+        self.description = description
+        self.keywords = keywords
+        self.marketingURL = marketingURL
+        self.promotionalText = promotionalText
+        self.supportURL = supportURL
+        self.whatsNew = whatsNew
+    }
+}
+
+nonisolated public enum AppStoreMetadataField: String, CaseIterable, Sendable {
+    case description, keywords, marketingURL, promotionalText, supportURL, whatsNew
+
+    public var characterLimit: Int? {
+        switch self {
+        case .description, .whatsNew: return 4_000
+        case .promotionalText: return 170
+        case .keywords: return 100 // Apple specifies bytes; validation is performed separately.
+        case .marketingURL, .supportURL: return nil
+        }
+    }
+}
+
+nonisolated public enum AppStoreMetadataValidation {
+    public static func error(for field: AppStoreMetadataField, value: String) -> String? {
+        if field == .keywords {
+            guard value.lengthOfBytes(using: .utf8) <= 100 else { return "Keywords must be 100 bytes or fewer." }
+        } else if let limit = field.characterLimit, value.count > limit {
+            return "(field.rawValue) must be (limit) characters or fewer."
+        }
+        return nil
     }
 }
 

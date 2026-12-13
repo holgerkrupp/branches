@@ -93,7 +93,8 @@ nonisolated public enum AppStoreConnectToken {
     }
 }
 
-/// App Store Connect client. Only review replies write anything.
+/// App Store Connect client. Mutating methods are intentionally explicit and are
+/// only called by reviewed UI flows; reads remain safe to use for previews.
 nonisolated public struct AppStoreConnectClient: Sendable {
     static let host = "api.appstoreconnect.apple.com"
 
@@ -195,6 +196,7 @@ nonisolated public struct AppStoreConnectClient: Sendable {
                       let state = attributes.appVersionState ?? attributes.appStoreState else { continue }
                 let build = resource.relationships?.build?.data.flatMap { builds[$0.id] }
                 result[platform, default: []].append(AppStoreVersion(
+                    id: resource.id,
                     versionString: version,
                     state: state,
                     createdDate: Self.date(attributes.createdDate),
@@ -208,6 +210,42 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         return result.mapValues { versions in
             versions.sorted { ($0.createdDate ?? .distantPast) > ($1.createdDate ?? .distantPast) }
         }
+    }
+
+    public func localizations(versionID: String) async throws -> [AppStoreVersionLocalization] {
+        let response = try await data(url("/v1/appStoreVersions/\(versionID)/appStoreVersionLocalizations", [
+            "fields[appStoreVersionLocalizations]": "locale,description,keywords,marketingUrl,promotionalText,supportUrl,whatsNew",
+            "limit": "50"
+        ]))
+        return try decodeResources(response).map(Self.localization)
+    }
+
+    /// Creates an empty editable version. The caller must obtain explicit user
+    /// confirmation before invoking this method.
+    public func createVersion(appID: String, platform: AppStorePlatform, versionString: String, copyright: String? = nil, releaseType: String = "MANUAL") async throws -> AppStoreVersion {
+        var attributes: [String: Any] = ["platform": platform.rawValue, "versionString": versionString, "releaseType": releaseType]
+        if let copyright { attributes["copyright"] = copyright }
+        let body: [String: Any] = ["data": [
+            "type": "appStoreVersions",
+            "attributes": attributes,
+            "relationships": ["app": ["data": ["type": "apps", "id": appID]]]
+        ]]
+        let response = try await data(url("/v1/appStoreVersions"), method: "POST", body: try JSONSerialization.data(withJSONObject: body), accepted: [201])
+        guard let resource = try decodeResource(response), let attributes = resource.attributes,
+              let version = attributes.versionString, let state = attributes.appVersionState ?? attributes.appStoreState else { throw AppStoreConnectError.invalidResponse }
+        return AppStoreVersion(id: resource.id, versionString: version, state: state, createdDate: Self.date(attributes.createdDate))
+    }
+
+    /// Updates exactly one field after the caller has re-fetched and compared the
+    /// displayed localization. No truncation or merge is performed here.
+    public func updateLocalization(id: String, field: AppStoreMetadataField, value: String?) async throws -> AppStoreVersionLocalization {
+        if let value, let error = AppStoreMetadataValidation.error(for: field, value: value) { throw AppStoreConnectError.server(status: 422, message: error) }
+        let key: String = field == .marketingURL ? "marketingUrl" : field == .supportURL ? "supportUrl" : field.rawValue
+        let replacement: Any = value.map { $0 as Any } ?? NSNull()
+        let body: [String: Any] = ["data": ["type": "appStoreVersionLocalizations", "id": id, "attributes": [key: replacement]]]
+        let response = try await data(url("/v1/appStoreVersionLocalizations/\(id)"), method: "PATCH", body: try JSONSerialization.data(withJSONObject: body), accepted: [200])
+        guard let resource = try decodeResource(response) else { throw AppStoreConnectError.invalidResponse }
+        return Self.localization(resource)
     }
 
     /// The newest TestFlight build of every platform. `expected` platforms missing from
@@ -269,6 +307,13 @@ nonisolated public struct AppStoreConnectClient: Sendable {
             let version: String?
             let platform: String?
             let iconAssetToken: Icon?
+            let locale: String?
+            let description: String?
+            let keywords: String?
+            let marketingUrl: String?
+            let promotionalText: String?
+            let supportUrl: String?
+            let whatsNew: String?
         }
         struct Resource: Decodable {
             let type: String
@@ -286,6 +331,21 @@ nonisolated public struct AppStoreConnectClient: Sendable {
     private struct Failure: Decodable {
         struct Item: Decodable { let detail: String?; let title: String? }
         let errors: [Item]
+    }
+
+    private func decodeResources(_ data: Data) throws -> [Page.Resource] {
+        try JSONDecoder().decode(Page.self, from: data).data
+    }
+
+    private func decodeResource(_ data: Data) throws -> Page.Resource? {
+        try JSONDecoder().decode(Page.self, from: data).data.first
+    }
+
+    private static func localization(_ resource: Page.Resource) -> AppStoreVersionLocalization {
+        let a = resource.attributes!
+        return AppStoreVersionLocalization(id: resource.id, locale: a.locale ?? "", description: a.description, keywords: a.keywords,
+                                           marketingURL: a.marketingUrl.flatMap(URL.init(string:)), promotionalText: a.promotionalText,
+                                           supportURL: a.supportUrl.flatMap(URL.init(string:)), whatsNew: a.whatsNew)
     }
 
     func url(_ path: String, _ query: [String: String] = [:]) -> URL {

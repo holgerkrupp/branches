@@ -20,6 +20,14 @@ private final class MockTransport: HTTPTransport, @unchecked Sendable {
 }
 
 final class ReleaseServicesTests: XCTestCase {
+
+    func testVersionIDsAndMetadataLimitsAreBackwardCompatible() throws {
+        let old = try JSONDecoder().decode(AppStoreVersion.self, from: Data(#"{"versionString":"1.0","state":"READY_FOR_SALE"}"#.utf8))
+        XCTAssertNil(old.id)
+        XCTAssertNotNil(AppStoreMetadataValidation.error(for: .whatsNew, value: String(repeating: "x", count: 4_001)))
+        XCTAssertNotNil(AppStoreMetadataValidation.error(for: .promotionalText, value: String(repeating: "x", count: 171)))
+        XCTAssertNotNil(AppStoreMetadataValidation.error(for: .keywords, value: String(repeating: "é", count: 51)))
+    }
     private let key = P256.Signing.PrivateKey()
     private var credentials: AppStoreCredentials {
         AppStoreCredentials(issuerID: "issuer", keyID: "KEY123", privateKey: key.pemRepresentation)
