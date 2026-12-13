@@ -12,7 +12,6 @@ struct GitPopoverView: View {
     @Environment(\.openSettings) private var openSettings
     @State private var launchAtStartupEnabled = LaunchAtStartup.isEnabled
     @State private var launchAtStartupErrorMessage: String?
-    @State private var showsOnboarding = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -97,7 +96,6 @@ struct GitPopoverView: View {
         .onAppear {
             launchAtStartupEnabled = LaunchAtStartup.isEnabled
             store.repositoryViewDidAppear()
-            showsOnboarding = !AppPreferences.onboardingCompleted
         }
         .onDisappear {
             store.repositoryViewDidDisappear()
@@ -128,16 +126,6 @@ struct GitPopoverView: View {
         .environment(subscriptionManager)
         .linkReportAlert(store.releases)
         .claimsFreePlan(subscriptionManager, releases: store.releases, hosted: store.hostedKeys, isLoaded: store.hasLoadedAll && store.loadingIDs.isEmpty)
-        .sheet(isPresented: $showsOnboarding) {
-            BranchesOnboardingView(releases: store.releases, onFinished: { showsOnboarding = false }, onGitConnected: {
-                await store.releases.refreshHosts(store.repositories)
-            }, onAppStoreConnected: {
-                await store.releases.synchronize(store.visibleRepositories)
-            }, onOpenBranches: {
-                openMainWindow()
-            })
-            .frame(minWidth: 620, minHeight: 520)
-        }
     }
 
     @ViewBuilder

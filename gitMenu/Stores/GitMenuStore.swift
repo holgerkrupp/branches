@@ -111,12 +111,14 @@ final class GitMenuStore {
     }
 
     func showArchitecture(at revision: ArchitectureRevision?) {
+        showsDashboard = false
         detailMode = .architecture
         architectureRevision = revision
         comparisonRevision = nil
     }
 
     func compareArchitecture(with revision: ArchitectureRevision) {
+        showsDashboard = false
         detailMode = .architecture
         architectureRevision = nil
         comparisonRevision = revision

@@ -11,6 +11,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "GitMenuArchitecture", path: "gitMenu/Models/Architecture"),
+        .target(name: "LaunchRouting", path: "gitMenu/Models/Launch"),
         .target(
             name: "ArchitectureServices",
             dependencies: [
@@ -37,7 +38,7 @@ let package = Package(
             path: "Packages/ESASubscriptionsKit/Tests",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
-        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices", "LibraryServices", "MCPServices", "KeychainStorage", "AssistantServices"], path: "Tests")
+        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices", "LibraryServices", "MCPServices", "KeychainStorage", "AssistantServices", "LaunchRouting"], path: "Tests")
     ],
     swiftLanguageModes: [.v5]
 )

@@ -13,7 +13,7 @@ struct BranchesOnboardingView: View {
 
     @State private var page = 0
     #if os(macOS)
-    @AppStorage(AppPreferences.macLaunchChoiceKey) private var launchChoiceRaw = ""
+    @AppStorage(MacLaunch.choiceKey) private var launchChoice = MacLaunchChoice.menuBarFirst
     #endif
 
     var body: some View {
@@ -39,7 +39,12 @@ struct BranchesOnboardingView: View {
                 if page > 0 { Button("Back") { page -= 1 } }
                 Spacer()
                 Button(page == 3 ? "Get Started" : page == 0 ? "Continue" : "Skip / Continue") {
-                    if page == 3 { AppPreferences.onboardingCompleted = true; onFinished() }
+                    if page == 3 {
+                        AppPreferences.onboardingCompleted = true
+                        onFinished()
+                        // The Mac keeps this view when its window closes; start over when revisited.
+                        page = 0
+                    }
                     else { page += 1 }
                 }
                 .buttonStyle(.borderedProminent)
@@ -55,12 +60,9 @@ struct BranchesOnboardingView: View {
             Text("Branches brings repository and branch management, change review, work tracking, and App Store release planning into one focused workspace. Local repositories and local Git actions are available on Mac; iPhone and iPad provide the connected, read-and-review experience.")
                 .foregroundStyle(.secondary)
             #if os(macOS)
-            Picker("When Branches starts", selection: Binding(get: { launchChoiceRaw }, set: { launchChoiceRaw = $0 })) {
-                Text("Menu bar first").tag(MacLaunchChoice.menuBarFirst.rawValue)
-                Text("Open the full app").tag(MacLaunchChoice.fullApp.rawValue)
-            }
-            .pickerStyle(.radioGroup)
-            Text("You can open the main window later from the Branches menu bar extra. The menu bar extra stays available with either choice.")
+            MacLaunchChoicePicker(choice: $launchChoice)
+                .pickerStyle(.radioGroup)
+            Text("Menu bar first starts Branches without a window. Open the full app also opens the main window. The menu bar extra stays available with either choice, and you can change this later in Settings.")
                 .font(.callout).foregroundStyle(.secondary)
             Button("Open Branches", action: onOpenBranches)
                 .buttonStyle(.bordered)
@@ -90,6 +92,24 @@ struct BranchesOnboardingView: View {
             Label(releases.signedInHosts.isEmpty ? "GitHub is not connected" : "GitHub is connected", systemImage: releases.signedInHosts.isEmpty ? "circle" : "checkmark.circle.fill")
             Label(releases.hasAppStoreCredentials ? "App Store Connect is connected" : "App Store Connect is not connected", systemImage: releases.hasAppStoreCredentials ? "checkmark.circle.fill" : "circle")
             Text("You can change either connection later in Settings.").foregroundStyle(.secondary)
+            #if os(macOS)
+            Text("To open the main window, click the Branches icon in the menu bar, then the Open Window button at the bottom of the panel.")
+                .foregroundStyle(.secondary)
+            #endif
         }
     }
 }
+
+#if os(macOS)
+/// The startup choice, as offered in the welcome guide and in Settings.
+struct MacLaunchChoicePicker: View {
+    @Binding var choice: MacLaunchChoice
+
+    var body: some View {
+        Picker("When Branches starts", selection: $choice) {
+            Text("Menu bar first").tag(MacLaunchChoice.menuBarFirst)
+            Text("Open the full app").tag(MacLaunchChoice.fullApp)
+        }
+    }
+}
+#endif

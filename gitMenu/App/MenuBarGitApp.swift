@@ -3,11 +3,22 @@ import SwiftUI
 
 @main
 struct MenuBarGitApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: MacAppDelegate
+    /// Read once: changing the startup choice applies to the next launch.
+    private let opensMainWindow: Bool
+    private let opensWelcomeWindow: Bool
     @State private var store: GitMenuStore
     @State private var subscriptionManager: SubscriptionManager
     @State private var agents: MCPController
 
     init() {
+        // Before anything else writes preferences.
+        let launch = MacLaunch()
+        let stored = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")
+        launch.prepare(storedKeys: Set((stored ?? [:]).keys))
+        opensMainWindow = launch.opensAtLaunch(.main)
+        opensWelcomeWindow = launch.opensAtLaunch(.welcome)
+
         let persistedData = UserDefaults.standard.data(forKey: GitMenuStore.repositoriesKey)
             ?? UserDefaults.standard.data(forKey: "recentRepositories")
             ?? UserDefaults.standard.data(forKey: "recentRepositoryBookmarks")
@@ -34,7 +45,7 @@ struct MenuBarGitApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("gitMenu", image: "git-branch.symbols") {
+        MenuBarExtra {
             GitPopoverView(store: store, subscriptionManager: subscriptionManager)
                 .persistedWindowSize(
                     widthKey: "menuPanelWidth",
@@ -46,11 +57,13 @@ struct MenuBarGitApp: App {
                 .task {
                     subscriptionManager.start()
                 }
+        } label: {
+            MenuBarIcon(delegate: appDelegate)
         }
         .menuBarExtraStyle(.window)
         .windowResizability(.contentMinSize)
 
-        Window("gitMenu", id: "main") {
+        Window("gitMenu", id: MacWindowID.main.rawValue) {
             MainWindowView(store: store, subscriptionManager: subscriptionManager)
                 .persistedWindowSize(
                     widthKey: "mainWindowWidth",
@@ -65,7 +78,21 @@ struct MenuBarGitApp: App {
                 }
         }
         .windowResizability(.contentMinSize)
-        .defaultLaunchBehavior(AppPreferences.macLaunchChoice == .fullApp ? .automatic : .suppressed)
+        .defaultLaunchBehavior(opensMainWindow ? .presented : .suppressed)
+        // The startup choice alone decides, not the windows left open at quit.
+        .restorationBehavior(.disabled)
+
+        Window("Welcome to Branches", id: MacWindowID.welcome.rawValue) {
+            WelcomeWindowView(store: store, subscriptionManager: subscriptionManager)
+                .managesActivationPolicy()
+                .task {
+                    subscriptionManager.start()
+                }
+        }
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 680, height: 640)
+        .defaultLaunchBehavior(opensWelcomeWindow ? .presented : .suppressed)
+        .restorationBehavior(.disabled)
 
         Settings {
             SettingsView(

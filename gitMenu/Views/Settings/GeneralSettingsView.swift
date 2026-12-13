@@ -8,11 +8,25 @@ struct GeneralSettingsView: View {
     @AppStorage(AppPreferences.refreshIntervalKey) private var refreshInterval = 30
     @AppStorage(AppPreferences.showDockIconKey) private var showsDockIcon = true
     @AppStorage(AppPreferences.notifyKey) private var notifies = false
+    @AppStorage(MacLaunch.choiceKey) private var launchChoice = MacLaunchChoice.menuBarFirst
+    @Environment(\.openWindow) private var openWindow
     @State private var launchesAtLogin = LaunchAtStartup.isEnabled
     @State private var message: String?
     @State private var cloudStatus = ""
 
     var body: some View {
+        Section {
+            MacLaunchChoicePicker(choice: $launchChoice)
+            Button("Show Welcome Guide…") {
+                openWindow(id: MacWindowID.welcome.rawValue)
+                NSApp.activate()
+            }
+        } header: {
+            Text("Startup")
+        } footer: {
+            Text("Applies the next time Branches starts. The menu bar extra is always available.")
+        }
+
         Section {
             Picker("Refresh in Background", selection: $refreshInterval) {
                 ForEach(AppPreferences.refreshIntervals, id: \.self) { minutes in
@@ -21,13 +35,6 @@ struct GeneralSettingsView: View {
             }
             Toggle("Launch at Login", isOn: Binding(get: { launchesAtLogin }, set: setLaunchAtLogin))
             Toggle("Show Dock Icon While a Window Is Open", isOn: $showsDockIcon)
-            Picker("Launch Branches", selection: Binding(
-                get: { AppPreferences.macLaunchChoice.rawValue },
-                set: { UserDefaults.standard.set($0, forKey: AppPreferences.macLaunchChoiceKey) }
-            )) {
-                Text("Menu bar first").tag(MacLaunchChoice.menuBarFirst.rawValue)
-                Text("Open the full app").tag(MacLaunchChoice.fullApp.rawValue)
-            }
             Toggle("Notify When an App’s Status Changes", isOn: Binding(get: { notifies }, set: setNotifications))
             if let message {
                 Text(message).font(.callout).foregroundStyle(.secondary)
