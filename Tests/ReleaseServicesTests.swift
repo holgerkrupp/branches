@@ -64,6 +64,16 @@ final class ReleaseServicesTests: XCTestCase {
         XCTAssertFalse(readiness.build.isEmpty)
         XCTAssertTrue(readiness.submission.isEmpty)
     }
+
+    func testReleaseDraftStoreRoundTripsAndKeepsSourceBasis() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ReleaseDraftStore(directory: directory)
+        let draft = ReleaseDraft(appID: "a", platform: .iOS, versionID: "v", locale: "en-US", text: "Fixes", sourceCommitIDs: ["1"], omittedCommitCount: 2)
+        try store.save(draft)
+        XCTAssertEqual(store.load(draft.id), draft)
+        store.remove(draft.id)
+        XCTAssertNil(store.load(draft.id))
+    }
     private let key = P256.Signing.PrivateKey()
     private var credentials: AppStoreCredentials {
         AppStoreCredentials(issuerID: "issuer", keyID: "KEY123", privateKey: key.pemRepresentation)

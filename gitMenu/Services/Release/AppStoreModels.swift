@@ -264,6 +264,44 @@ nonisolated public struct ReleaseReadiness: Equatable, Sendable {
     }
 }
 
+nonisolated public struct ReleaseDraft: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let appID: String
+    public let platform: AppStorePlatform
+    public let versionID: String
+    public let locale: String
+    public var text: String
+    public let sourceCommitIDs: [String]
+    public let omittedCommitCount: Int
+    public let createdAt: Date
+
+    public init(appID: String, platform: AppStorePlatform, versionID: String, locale: String, text: String = "", sourceCommitIDs: [String] = [], omittedCommitCount: Int = 0, createdAt: Date = Date()) {
+        self.appID = appID; self.platform = platform; self.versionID = versionID; self.locale = locale; self.text = text
+        self.sourceCommitIDs = sourceCommitIDs; self.omittedCommitCount = omittedCommitCount; self.createdAt = createdAt
+        id = [appID, platform.rawValue, versionID, locale].joined(separator: ":")
+    }
+}
+
+nonisolated public struct ReleaseDraftStore: Sendable {
+    private let directory: URL
+
+    public init(directory: URL) { self.directory = directory }
+
+    public func load(_ id: String) -> ReleaseDraft? {
+        guard let data = try? Data(contentsOf: file(id)), let draft = try? JSONDecoder().decode(ReleaseDraft.self, from: data) else { return nil }
+        return draft
+    }
+
+    public func save(_ draft: ReleaseDraft) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(draft).write(to: file(draft.id), options: .atomic)
+    }
+
+    public func remove(_ id: String) { try? FileManager.default.removeItem(at: file(id)) }
+
+    private func file(_ id: String) -> URL { directory.appendingPathComponent(Data(id.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_") + ".json") }
+}
+
 nonisolated public enum ScreenshotValidation {
     public static let supportedExtensions: Set<String> = ["png", "jpg", "jpeg"]
 
