@@ -38,6 +38,7 @@ struct MainWindowView: View {
         } detail: {
             detail
         }
+        .onOpenURL { store.openIntegrationURL($0) }
         .onAppear { store.repositoryViewDidAppear() }
         .onDisappear { store.repositoryViewDidDisappear() }
         .alert("Couldn’t Complete Git Operation", isPresented: Binding(

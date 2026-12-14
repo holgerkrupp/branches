@@ -1056,4 +1056,32 @@ nonisolated private struct RestoredRepositories: Sendable {
     let repositories: [Repository]
     let uncached: [Repository]
 }
-#endif
+
+extension GitMenuStore {
+    var integrationRepositories: [Repository] {
+        visibleRepositories.filter { !$0.source.isRemote || subscriptionManager.canUseRemoteFeatures }
+    }
+
+    func integrationRoute(for repository: Repository, kind: BranchesRoute.Kind) -> BranchesRoute? {
+        switch kind {
+        case .repository: return BranchesRoute(kind: kind, stableKey: repository.stableKey)
+        case .app:
+            guard let mapping = releases.mapping(for: repository) else { return nil }
+            return BranchesRoute(kind: kind, stableKey: mapping.appID + "/" + mapping.platform.rawValue)
+        case .plan, .issue: return nil
+        }
+    }
+
+    func resolve(_ route: BranchesRoute) -> Repository? {
+        integrationRepositories.first { integrationRoute(for: $0, kind: route.kind) == route }
+    }
+
+    func openIntegrationURL(_ url: URL) {
+        guard let route = BranchesRoute(url: url), let repository = resolve(route) else {
+            importErrorMessage = String(localized: "This item is unavailable.")
+            return
+        }
+        selectRepository(repository)
+        detailMode = .overview
+    }
+}
