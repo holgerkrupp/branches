@@ -22,6 +22,7 @@ final class ReleaseStore {
         var statuses: [String: AppStoreStatus] = [:]
         var hidden: Set<String> = []
         var plans: [String: Plan]?
+        var triage: [String: WorkTriage]?
         var focuses: [String: PortfolioFocus]?
         var hidesForks = false
         var hidesArchived = false
@@ -349,6 +350,15 @@ final class ReleaseStore {
     func setHidden(_ hidden: Bool, for repository: Repository) {
         if hidden { state.hidden.insert(repository.stableKey) } else { state.hidden.remove(repository.stableKey) }
         library?.setHidden(hidden, for: repository.stableKey)
+        save()
+    }
+
+    func triage(for key: RemoteIssueTriageKey) -> WorkTriage { state.triage?[key.storageKey] ?? WorkTriage() }
+
+    func setTriage(_ value: WorkTriage, for key: RemoteIssueTriageKey) {
+        var values = state.triage ?? [:]
+        if value == WorkTriage() { values[key.storageKey] = nil } else { values[key.storageKey] = value }
+        state.triage = values.isEmpty ? nil : values
         save()
     }
 

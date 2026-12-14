@@ -293,3 +293,4 @@ extension GroupRecord: Timestamped {}
 extension FilterRecord: Timestamped {}
 extension PlanRecord: Timestamped {}
 extension SidebarPreferenceRecord: Timestamped {}
+extension FocusRecord: Timestamped {}

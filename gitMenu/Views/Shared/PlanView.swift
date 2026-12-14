@@ -83,6 +83,16 @@ struct PlanView: View {
                 .labelsHidden()
                 .textFieldStyle(.plain)
                 .strikethrough(task.isDone)
+            Menu {
+                Menu("Priority") { ForEach(WorkPriority.allCases, id: \.self) { value in Button(value.title) { edit(task) { $0.triage.priority = value } } } }
+                Menu("Impact") { ForEach(WorkImpact.allCases, id: \.self) { value in Button(value.title) { edit(task) { $0.triage.impact = value } } } }
+                Menu("Effort") { ForEach(WorkEffort.allCases, id: \.self) { value in Button(value.title) { edit(task) { $0.triage.effort = value } } } }
+                Button("Clear Triage") { edit(task) { $0.triage = WorkTriage() } }
+            } label: {
+                Text(task.triage.priority.title).font(.caption).foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
             Button("Delete Task", systemImage: "trash") { delete(task) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)

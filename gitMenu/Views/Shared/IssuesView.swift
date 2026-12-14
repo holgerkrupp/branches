@@ -132,6 +132,7 @@ struct IssuesView: View {
     }
 
     private func row(_ issue: RemoteIssue) -> some View {
+        let triage = releases.triage(for: RemoteIssueTriageKey(repository: remote.id, number: issue.number))
         VStack(alignment: .leading, spacing: 3) {
             Text(issue.title).lineLimit(2)
             HStack(spacing: 6) {
@@ -141,10 +142,20 @@ struct IssuesView: View {
                         .labelStyle(.titleAndIcon)
                 }
                 ForEach(issue.labels.prefix(3), id: \.name) { IssueLabelView(label: $0) }
+                Text(triage.priority.title)
             }
             .font(.caption)
             .foregroundStyle(.secondary)
-        }
+        }.contextMenu { triageMenu(issue: issue) }
+    }
+
+    @ViewBuilder private func triageMenu(issue: RemoteIssue) -> some View {
+        let key = RemoteIssueTriageKey(repository: remote.id, number: issue.number)
+        let current = releases.triage(for: key)
+        Menu("Priority") { ForEach(WorkPriority.allCases, id: \.self) { value in Button(value.title) { releases.setTriage(WorkTriage(priority: value, impact: current.impact, effort: current.effort), for: key) } } }
+        Menu("Impact") { ForEach(WorkImpact.allCases, id: \.self) { value in Button(value.title) { releases.setTriage(WorkTriage(priority: current.priority, impact: value, effort: current.effort), for: key) } } }
+        Menu("Effort") { ForEach(WorkEffort.allCases, id: \.self) { value in Button(value.title) { releases.setTriage(WorkTriage(priority: current.priority, impact: current.impact, effort: value), for: key) } } }
+        Button("Clear Triage") { releases.setTriage(WorkTriage(), for: key) }
     }
 
     @ViewBuilder

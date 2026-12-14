@@ -4,11 +4,22 @@ nonisolated public struct PlanTask: Codable, Hashable, Sendable, Identifiable {
     public var id: UUID
     public var title: String
     public var isDone: Bool
+    public var triage: WorkTriage
 
-    public init(id: UUID = UUID(), title: String, isDone: Bool = false) {
+    public init(id: UUID = UUID(), title: String, isDone: Bool = false, triage: WorkTriage = WorkTriage()) {
         self.id = id
         self.title = title
         self.isDone = isDone
+        self.triage = triage
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, title, isDone, triage }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        isDone = try container.decode(Bool.self, forKey: .isDone)
+        triage = try container.decodeIfPresent(WorkTriage.self, forKey: .triage) ?? WorkTriage()
     }
 }
 
