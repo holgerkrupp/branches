@@ -54,6 +54,16 @@ final class ReleaseServicesTests: XCTestCase {
         XCTAssertEqual(localization.value(for: .whatsNew), "old")
         XCTAssertNil(localization.value(for: .description))
     }
+
+    func testReadinessSeparatesMetadataScreenshotsBuildAndSubmission() {
+        let version = AppStoreVersion(id: "v", versionString: "2.0", state: "PREPARE_FOR_SUBMISSION")
+        let readiness = ReleaseReadiness.evaluate(version: version, localizations: [], build: nil, screenshotCount: 0)
+        XCTAssertFalse(readiness.isReady)
+        XCTAssertFalse(readiness.metadata.isEmpty)
+        XCTAssertFalse(readiness.screenshots.isEmpty)
+        XCTAssertFalse(readiness.build.isEmpty)
+        XCTAssertTrue(readiness.submission.isEmpty)
+    }
     private let key = P256.Signing.PrivateKey()
     private var credentials: AppStoreCredentials {
         AppStoreCredentials(issuerID: "issuer", keyID: "KEY123", privateKey: key.pemRepresentation)

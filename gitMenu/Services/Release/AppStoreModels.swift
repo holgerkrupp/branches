@@ -237,6 +237,33 @@ nonisolated public struct ScreenshotCandidate: Equatable, Sendable {
     }
 }
 
+nonisolated public struct ReleaseReadiness: Equatable, Sendable {
+    public let metadata: [String]
+    public let screenshots: [String]
+    public let build: [String]
+    public let submission: [String]
+
+    public init(metadata: [String] = [], screenshots: [String] = [], build: [String] = [], submission: [String] = []) {
+        self.metadata = metadata; self.screenshots = screenshots; self.build = build; self.submission = submission
+    }
+
+    public var isReady: Bool { metadata.isEmpty && screenshots.isEmpty && build.isEmpty && submission.isEmpty }
+
+    public static func evaluate(version: AppStoreVersion, localizations: [AppStoreVersionLocalization], build: AppStoreBuild?, screenshotCount: Int) -> ReleaseReadiness {
+        var metadata: [String] = []
+        if localizations.isEmpty { metadata.append("At least one localization is required.") }
+        if !version.isLive && localizations.contains(where: { $0.whatsNew?.isEmpty != false }) && version.state != "PREPARE_FOR_SUBMISSION" {
+            metadata.append("What's New is required for an app update.")
+        }
+        let screenshots = screenshotCount == 0 ? ["At least one screenshot is required."] : []
+        let buildIssues: [String]
+        if let build, build.processingState == "VALID" || build.processingState == nil { buildIssues = [] }
+        else { buildIssues = ["A processed build must be associated."] }
+        let submission = version.state == "PREPARE_FOR_SUBMISSION" || version.state == "READY_FOR_REVIEW" ? [] : ["The version is not in a submittable state."]
+        return ReleaseReadiness(metadata: metadata, screenshots: screenshots, build: buildIssues, submission: submission)
+    }
+}
+
 nonisolated public enum ScreenshotValidation {
     public static let supportedExtensions: Set<String> = ["png", "jpg", "jpeg"]
 
