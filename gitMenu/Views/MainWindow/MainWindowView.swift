@@ -162,6 +162,11 @@ struct MainWindowView: View {
                 HideAppButton(releases: store.releases, appID: app.id)
             }
             if let repository = item.repository {
+                if !repository.source.isRemote {
+                    Button("Show in Finder", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([repository.url])
+                    }
+                }
                 Button("Hide Repository") { store.releases.setHidden(true, for: repository) }
                 Button("Remove from List", role: .destructive) { store.removeRepository(repository) }
             }
