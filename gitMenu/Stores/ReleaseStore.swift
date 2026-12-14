@@ -22,6 +22,7 @@ final class ReleaseStore {
         var statuses: [String: AppStoreStatus] = [:]
         var hidden: Set<String> = []
         var plans: [String: Plan]?
+        var focuses: [String: PortfolioFocus]?
         var hidesForks = false
         var hidesArchived = false
         var githubLogin: String?
@@ -193,6 +194,7 @@ final class ReleaseStore {
             library.setMapping(mapping, for: key)
             if let status = state.statuses[key] { library.setStatus(status, for: key) }
         }
+        for (key, focus) in state.focuses ?? [:] where existing.focuses[key] == nil { library.setFocus(focus, for: key) }
         for key in state.hidden { library.setHidden(true, for: key) }
         library.setGroups(existing.groups + groups.filter { group in !existing.groups.contains { $0.id == group.id } })
         if state.hidesForks || state.hidesArchived {
@@ -214,6 +216,7 @@ final class ReleaseStore {
         state.pinnedKeys = snapshot.pinnedKeys
         pinnedKeys = snapshot.pinnedKeys
         state.plans = snapshot.plans
+        state.focuses = snapshot.focuses
         state.hidesForks = snapshot.hidesForks
         state.hidesArchived = snapshot.hidesArchived
         save()
@@ -235,6 +238,7 @@ final class ReleaseStore {
             state.statuses[old] = nil
             if state.hidden.remove(old) != nil { state.hidden.insert(new) }
             if let plan = state.plans?.removeValue(forKey: old), state.plans?[new] == nil { state.plans?[new] = plan }
+            if let focus = state.focuses?.removeValue(forKey: old), state.focuses?[new] == nil { state.focuses?[new] = focus }
             var moved = groups
             for index in moved.indices where moved[index].members.remove(old) != nil {
                 moved[index].members.insert(new)
@@ -818,6 +822,13 @@ final class ReleaseStore {
 
     func setMapping(_ mapping: AppStoreMapping?, for repository: Repository) async {
         let key = repository.stableKey
+        let oldFocusKey = focusKey(for: repository)
+        let newFocusKey = mapping.map { "app:" + $0.appID } ?? key
+        if oldFocusKey != newFocusKey, let focus = state.focuses?[oldFocusKey], state.focuses?[newFocusKey] == nil {
+            state.focuses?[newFocusKey] = focus
+            state.focuses?[oldFocusKey] = nil
+            library?.setFocus(focus, for: newFocusKey)
+        }
         state.mappings[key] = mapping
         library?.setMapping(mapping, for: key)
         if mapping == nil {
@@ -827,6 +838,22 @@ final class ReleaseStore {
         }
         save()
         if mapping != nil { await synchronize([repository]) }
+    }
+
+    func focus(for repository: Repository) -> PortfolioFocus {
+        state.focuses?[focusKey(for: repository)] ?? PortfolioFocus()
+    }
+
+    func setFocus(_ focus: PortfolioFocus, for repository: Repository) {
+        let key = focusKey(for: repository)
+        state.focuses = state.focuses ?? [:]
+        state.focuses?[key] = focus
+        library?.setFocus(focus, for: key)
+        save()
+    }
+
+    private func focusKey(for repository: Repository) -> String {
+        mapping(for: repository).map { "app:" + $0.appID } ?? repository.stableKey
     }
 
     // MARK: - Linking by bundle identifier

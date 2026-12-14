@@ -8,6 +8,7 @@ struct OverviewView: View {
     let repository: Repository
 
     @State private var isEditingMapping = false
+    @State private var isEditingFocus = false
 
     private var releases: ReleaseStore { store.releases }
 
@@ -27,6 +28,11 @@ struct OverviewView: View {
                 UnshippedSections(releases: releases, repository: repository) { id, message, detail in
                     commitRow(id: id, message: message, detail: detail)
                 }
+            }
+
+            Section("Portfolio") {
+                LabeledContent("Focus", value: releases.focus(for: repository).category.displayName)
+                Button("Edit Focus…", systemImage: "target") { isEditingFocus = true }
             }
 
             Section("Git") {
@@ -64,6 +70,7 @@ struct OverviewView: View {
         .sheet(isPresented: $isEditingMapping) {
             AppStoreMappingSheet(releases: releases, repository: repository)
         }
+        .sheet(isPresented: $isEditingFocus) { PortfolioFocusEditor(releases: releases, repository: repository) }
         .task(id: repository.id) {
             await releases.updateUnshipped([repository])
         }

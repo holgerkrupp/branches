@@ -31,6 +31,7 @@ nonisolated public struct LibrarySnapshot: Equatable, Sendable {
     public var groups: [RepositoryGroup] = []
     public var plans: [String: Plan] = [:]
     public var pinnedKeys: [String] = []
+    public var focuses: [String: PortfolioFocus] = [:]
     public var hidesForks = false
     public var hidesArchived = false
 
@@ -51,7 +52,7 @@ nonisolated public enum RepositoryKey {
 /// The synced library. Secrets and security-scoped bookmarks are never stored here.
 @MainActor
 public final class LibraryDatabase {
-    public static let schema = Schema([LibraryEntryRecord.self, PreferenceRecord.self, GroupRecord.self, FilterRecord.self, PlanRecord.self, SidebarPreferenceRecord.self])
+    public static let schema = Schema([LibraryEntryRecord.self, PreferenceRecord.self, GroupRecord.self, FilterRecord.self, PlanRecord.self, SidebarPreferenceRecord.self, FocusRecord.self])
 
     private let container: ModelContainer
     private var observer: (any NSObjectProtocol)?
@@ -108,6 +109,11 @@ public final class LibraryDatabase {
         seen = []
         for record in fetch(PlanRecord.self).sorted(by: { $0.updatedAt > $1.updatedAt }) where seen.insert(record.key).inserted {
             result.plans[record.key] = record.planData.flatMap { try? JSONDecoder().decode(Plan.self, from: $0) }
+        }
+
+        seen = []
+        for record in fetch(FocusRecord.self).sorted(by: { $0.updatedAt > $1.updatedAt }) where seen.insert(record.key).inserted {
+            result.focuses[record.key] = record.focusData.flatMap { try? JSONDecoder().decode(PortfolioFocus.self, from: $0) } ?? PortfolioFocus()
         }
 
         if let filters = fetch(FilterRecord.self).max(by: { $0.updatedAt < $1.updatedAt }) {
@@ -214,6 +220,13 @@ public final class LibraryDatabase {
         save()
     }
 
+    public func setFocus(_ focus: PortfolioFocus, for key: String) {
+        let record = single(fetch(FocusRecord.self).filter { $0.key == key }) { FocusRecord(key: key) }
+        record.focusData = try? JSONEncoder().encode(focus)
+        record.updatedAt = Date()
+        save()
+    }
+
     /// Moves everything stored under a folder path to the repository's portable key.
     public func rekey(_ old: String, to new: String) {
         for record in entries(old) {
@@ -225,6 +238,10 @@ public final class LibraryDatabase {
         let plans = fetch(PlanRecord.self)
         for record in plans where record.key == old {
             if plans.contains(where: { $0.key == new }) { context.delete(record) } else { record.key = new }
+        }
+        let focuses = fetch(FocusRecord.self)
+        for record in focuses where record.key == old {
+            if focuses.contains(where: { $0.key == new }) { context.delete(record) } else { record.key = new }
         }
         var groups = snapshot().groups
         for index in groups.indices where groups[index].members.remove(old) != nil {

@@ -62,6 +62,15 @@ final class LibraryDatabaseTests: XCTestCase {
         library.setPinnedKeys([])
         XCTAssertEqual(library.snapshot().pinnedKeys, [])
     }
+
+    func testPortfolioFocusPersistsAndRekeys() throws {
+        let library = try LibraryDatabase.inMemory()
+        let focus = PortfolioFocus(category: .focusNow, rank: 1, goal: "Ship", reviewDate: Date(timeIntervalSince1970: 42))
+        library.setFocus(focus, for: "local:/a")
+        XCTAssertEqual(library.snapshot().focuses["local:/a"], focus)
+        library.rekey("local:/a", to: "git:github.com/a/b")
+        XCTAssertEqual(library.snapshot().focuses["git:github.com/a/b"], focus)
+    }
 }
 
 @MainActor

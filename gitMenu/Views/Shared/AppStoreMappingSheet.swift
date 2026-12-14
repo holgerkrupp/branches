@@ -1,5 +1,24 @@
 import SwiftUI
 
+struct PortfolioFocusEditor: View {
+    let releases: ReleaseStore; let repository: Repository
+    @Environment(\.dismiss) private var dismiss
+    @State private var focus: PortfolioFocus
+    init(releases: ReleaseStore, repository: Repository) { self.releases = releases; self.repository = repository; _focus = State(initialValue: releases.focus(for: repository)) }
+    var body: some View {
+        Form {
+            Section("Portfolio Focus") {
+                Picker("Category", selection: $focus.category) { ForEach(PortfolioFocusCategory.allCases, id: \.self) { Text($0.displayName).tag($0) } }
+                TextField("Rank (optional)", value: $focus.rank, format: .number)
+                TextField("Current goal or reason", text: $focus.goal, axis: .vertical)
+                Toggle("Set review date", isOn: Binding(get: { focus.reviewDate != nil }, set: { if !$0 { focus.reviewDate = nil } else { focus.reviewDate = .now } }))
+                if focus.reviewDate != nil { DatePicker("Review", selection: Binding(get: { focus.reviewDate ?? .now }, set: { focus.reviewDate = $0 }), displayedComponents: .date) }
+                Text("Focus describes deliberate attention, not app worth or task severity.").font(.caption).foregroundStyle(.secondary)
+            }
+        }.formStyle(.grouped).safeAreaInset(edge: .bottom) { HStack { Spacer(); Button("Cancel") { dismiss() }; Button("Save") { releases.setFocus(focus, for: repository); dismiss() }.keyboardShortcut(.defaultAction) }.padding() }
+    }
+}
+
 /// Chooses the app and release tag format for a repository. Platforms are detected.
 struct AppStoreMappingSheet: View {
     let releases: ReleaseStore

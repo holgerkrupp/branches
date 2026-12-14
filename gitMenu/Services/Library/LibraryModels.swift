@@ -1,6 +1,23 @@
 import Foundation
 import SwiftData
 
+nonisolated public enum PortfolioFocusCategory: String, Codable, CaseIterable, Sendable {
+    case focusNow, next, maintain, sideProject, paused, unclassified
+    public var displayName: String {
+        switch self { case .focusNow: "Focus now"; case .next: "Next"; case .maintain: "Maintain"; case .sideProject: "Side project"; case .paused: "Paused"; case .unclassified: "Unclassified" }
+    }
+}
+
+nonisolated public struct PortfolioFocus: Codable, Equatable, Sendable {
+    public var category: PortfolioFocusCategory
+    public var rank: Int?
+    public var goal: String
+    public var reviewDate: Date?
+    public init(category: PortfolioFocusCategory = .unclassified, rank: Int? = nil, goal: String = "", reviewDate: Date? = nil) {
+        self.category = category; self.rank = rank; self.goal = goal; self.reviewDate = reviewDate
+    }
+}
+
 // CloudKit requires every attribute to be optional or to have a default value, and does
 // not support unique constraints; duplicates are merged when reading and writing.
 
@@ -12,6 +29,14 @@ nonisolated final class LibraryEntryRecord {
     var isRemote: Bool = false
     var updatedAt: Date = Date.distantPast
 
+    init(key: String) { self.key = key }
+}
+
+@Model
+nonisolated final class FocusRecord {
+    var key: String = ""
+    var focusData: Data?
+    var updatedAt: Date = Date.distantPast
     init(key: String) { self.key = key }
 }
 
