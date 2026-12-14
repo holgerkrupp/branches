@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppIntents
 import SwiftUI
 
 @main
@@ -38,6 +39,7 @@ struct MenuBarGitApp: App {
         )
         let agents = MCPController(store: store, subscriptionManager: subscriptionManager)
         _store = State(initialValue: store)
+        AppDependencyManager.shared.add(dependency: store)
         _subscriptionManager = State(initialValue: subscriptionManager)
         _agents = State(initialValue: agents)
         // Does nothing unless the user turned it on; no window has to be open.
