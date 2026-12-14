@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 
 @main
@@ -16,13 +17,13 @@ struct MenuBarGitApp: App {
         _credentialsStore = State(
             initialValue: HostCredentialsStore(persistedData: credentialsData)
         )
-        _store = State(
-            initialValue: GitMenuStore(
-                service: GitService.mock,
-                subscriptionManager: subscriptionManager,
-                persistedRepositoriesData: persistedData
-            )
+        let store = GitMenuStore(
+            service: GitService.mock,
+            subscriptionManager: subscriptionManager,
+            persistedRepositoriesData: persistedData
         )
+        _store = State(initialValue: store)
+        AppDependencyManager.shared.add(dependency: store)
         _subscriptionManager = State(initialValue: subscriptionManager)
     }
 
