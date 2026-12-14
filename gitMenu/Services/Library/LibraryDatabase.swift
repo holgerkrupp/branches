@@ -30,6 +30,7 @@ nonisolated public struct LibrarySnapshot: Equatable, Sendable {
     public var hidden: Set<String> = []
     public var groups: [RepositoryGroup] = []
     public var plans: [String: Plan] = [:]
+    public var pinnedKeys: [String] = []
     public var hidesForks = false
     public var hidesArchived = false
 
@@ -50,7 +51,7 @@ nonisolated public enum RepositoryKey {
 /// The synced library. Secrets and security-scoped bookmarks are never stored here.
 @MainActor
 public final class LibraryDatabase {
-    public static let schema = Schema([LibraryEntryRecord.self, PreferenceRecord.self, GroupRecord.self, FilterRecord.self, PlanRecord.self])
+    public static let schema = Schema([LibraryEntryRecord.self, PreferenceRecord.self, GroupRecord.self, FilterRecord.self, PlanRecord.self, SidebarPreferenceRecord.self])
 
     private let container: ModelContainer
     private var observer: (any NSObjectProtocol)?
@@ -112,6 +113,9 @@ public final class LibraryDatabase {
         if let filters = fetch(FilterRecord.self).max(by: { $0.updatedAt < $1.updatedAt }) {
             result.hidesForks = filters.hidesForks
             result.hidesArchived = filters.hidesArchived
+        }
+        if let record = fetch(SidebarPreferenceRecord.self).max(by: { $0.updatedAt < $1.updatedAt }) {
+            result.pinnedKeys = record.pinnedKeysData.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
         }
         return result
     }
@@ -201,6 +205,15 @@ public final class LibraryDatabase {
         save()
     }
 
+    public func setPinnedKeys(_ keys: [String]) {
+        let record = single(fetch(SidebarPreferenceRecord.self)) { SidebarPreferenceRecord() }
+        let data = try? JSONEncoder().encode(keys)
+        guard record.pinnedKeysData != data else { return }
+        record.pinnedKeysData = data
+        record.updatedAt = Date()
+        save()
+    }
+
     /// Moves everything stored under a folder path to the repository's portable key.
     public func rekey(_ old: String, to new: String) {
         for record in entries(old) {
@@ -262,3 +275,4 @@ extension PreferenceRecord: Timestamped {}
 extension GroupRecord: Timestamped {}
 extension FilterRecord: Timestamped {}
 extension PlanRecord: Timestamped {}
+extension SidebarPreferenceRecord: Timestamped {}

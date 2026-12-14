@@ -16,6 +16,14 @@ nonisolated final class LibraryEntryRecord {
 }
 
 @Model
+nonisolated final class SidebarPreferenceRecord {
+    var pinnedKeysData: Data?
+    var updatedAt: Date = Date.distantPast
+
+    init() {}
+}
+
+@Model
 nonisolated final class PreferenceRecord {
     var key: String = ""
     var mappingData: Data?

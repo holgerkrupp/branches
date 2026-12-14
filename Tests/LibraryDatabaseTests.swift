@@ -53,6 +53,15 @@ final class LibraryDatabaseTests: XCTestCase {
         XCTAssertNil(RepositoryKey.make(webURL: nil))
         XCTAssertNil(RepositoryKey.make(webURL: URL(fileURLWithPath: "/tmp/repo")))
     }
+
+    func testPinnedKeysPersistInManualOrderAndCanBeCleared() throws {
+        let library = try LibraryDatabase.inMemory()
+        library.setPinnedKeys(["git:github.com/a/b", "app:42"])
+        XCTAssertEqual(library.snapshot().pinnedKeys, ["git:github.com/a/b", "app:42"])
+
+        library.setPinnedKeys([])
+        XCTAssertEqual(library.snapshot().pinnedKeys, [])
+    }
 }
 
 @MainActor

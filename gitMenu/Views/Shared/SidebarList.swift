@@ -30,6 +30,7 @@ struct SidebarItem: Identifiable {
 
 /// The sidebar's folders and loose entries, searched, filtered and sorted.
 struct SidebarList {
+    var pinned: [SidebarItem] = []
     var groups: [(group: RepositoryGroup, items: [SidebarItem])] = []
     var loose: [SidebarItem] = []
     var new: [SidebarItem] = []
@@ -87,6 +88,10 @@ extension ReleaseStore {
             return first.item.name.localizedStandardCompare(second.item.name) == .orderedAscending
         }
         var rest: [SidebarItem] = ranked.map { $0.item }
+        let pinned = pinnedKeys.compactMap { key in rest.first { $0.keys.contains(key) } }
+        var pinnedIDs = Set<SidebarSelection>()
+        for item in pinned { pinnedIDs.insert(item.id) }
+        rest.removeAll { pinnedIDs.contains($0.id) }
 
         func take(_ belongs: (SidebarItem) -> Bool) -> [SidebarItem] {
             let taken = rest.filter(belongs)
@@ -94,6 +99,7 @@ extension ReleaseStore {
             return taken
         }
         var list = SidebarList()
+        list.pinned = pinned
         list.hidden = take { item in item.app.map { isAppHidden($0.id) } ?? false }
         list.groups = groups.map { group in (group, take { !group.members.isDisjoint(with: $0.keys) }) }
         list.new = take { item in item.app.map { isUnreleased($0.id) } ?? false }
@@ -217,6 +223,7 @@ struct SidebarItemRow: View {
     let value: Double?
     var isLoading = false
     var isLocked = false
+    var isPinned = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -262,6 +269,8 @@ struct SidebarItemRow: View {
                 ReleaseBadge(releases: releases, repository: repository)
             }
         }
+        .listRowBackground(isPinned ? Color.secondary.opacity(0.08) : nil)
+        .accessibilityValue(isPinned ? "Pinned" : "")
     }
 
     private var platforms: [AppStorePlatformStatus] {

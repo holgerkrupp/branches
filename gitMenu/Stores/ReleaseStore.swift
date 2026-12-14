@@ -37,6 +37,7 @@ final class ReleaseStore {
         var remoteMetadata: [String: RemoteRepository]?
         /// Optional so files written before groups existed still load.
         var groups: [RepositoryGroup]?
+        var pinnedKeys: [String]?
         /// Set once the data of earlier versions has been copied into the library.
         var copiedToLibrary: Bool?
         var listedRepositories: Bool?
@@ -65,6 +66,7 @@ final class ReleaseStore {
     private(set) var hostErrors: [String: String] = [:]
     /// Repositories added on any of the user's Macs.
     private(set) var libraryEntries: [LibraryEntry] = []
+    private(set) var pinnedKeys: [String] = []
 
     /// Keys of the repositories open on this Mac.
     private(set) var openKeys: Set<String> = []
@@ -109,6 +111,7 @@ final class ReleaseStore {
             try? saved.write(to: fileURL.appendingPathExtension("unreadable"))
         }
         state = decoded ?? State()
+        pinnedKeys = state.pinnedKeys ?? []
         GitHost.register(state.customHosts ?? [])
         copyToLibrary()
         reloadFromLibrary()
@@ -208,6 +211,8 @@ final class ReleaseStore {
         state.statuses = snapshot.statuses
         state.hidden = snapshot.hidden
         state.groups = snapshot.groups
+        state.pinnedKeys = snapshot.pinnedKeys
+        pinnedKeys = snapshot.pinnedKeys
         state.plans = snapshot.plans
         state.hidesForks = snapshot.hidesForks
         state.hidesArchived = snapshot.hidesArchived
@@ -255,6 +260,33 @@ final class ReleaseStore {
         }
         library?.setEntry(LibraryEntry(key: repository.stableKey, name: repository.name, address: address, isRemote: repository.source.isRemote))
         libraryEntries = library?.snapshot().entries ?? []
+    }
+
+    func isPinned(_ item: SidebarItem) -> Bool {
+        item.keys.contains { pinnedKeys.contains($0) }
+    }
+
+    func setPinned(_ pinned: Bool, for item: SidebarItem) {
+        var keys = pinnedKeys
+        keys.removeAll { item.keys.contains($0) }
+        if pinned { keys.append(item.key) }
+        updatePinnedKeys(keys)
+    }
+
+    func movePinned(_ item: SidebarItem, to destination: Int) {
+        guard let source = pinnedKeys.firstIndex(where: { item.keys.contains($0) }) else { return }
+        var keys = pinnedKeys
+        let key = keys.remove(at: source)
+        keys.insert(key, at: min(max(destination, 0), keys.count))
+        updatePinnedKeys(keys)
+    }
+
+    private func updatePinnedKeys(_ keys: [String]) {
+        var seen = Set<String>()
+        pinnedKeys = keys.filter { seen.insert($0).inserted }
+        state.pinnedKeys = pinnedKeys
+        library?.setPinnedKeys(pinnedKeys)
+        save()
     }
 
     /// Links, groups and history are kept, so adding the repository again restores them.

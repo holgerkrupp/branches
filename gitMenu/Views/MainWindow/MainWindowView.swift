@@ -113,6 +113,13 @@ struct MainWindowView: View {
 
         return List(selection: selection) {
             DashboardRow().tag(SidebarSelection.dashboard)
+            if !list.pinned.isEmpty {
+                Section("Pinned") {
+                    ForEach(list.pinned) { item in
+                        row(item, value: item.app.flatMap { values[$0.id] }, among: items)
+                    }
+                }
+            }
             SidebarFolders(
                 releases: store.releases,
                 list: list,
@@ -147,7 +154,8 @@ struct MainWindowView: View {
             item: item,
             sort: sort,
             value: value,
-            isLoading: item.repository.map { store.loadingIDs.contains($0.id) } ?? false
+            isLoading: item.repository.map { store.loadingIDs.contains($0.id) } ?? false,
+            isPinned: store.releases.isPinned(item)
         )
         .tag(item.id)
         .help(item.repository?.path ?? item.app?.bundleID ?? "")
@@ -156,6 +164,20 @@ struct MainWindowView: View {
             move(keys, to: store.releases.group(of: item)?.id, among: items)
         }
         .contextMenu {
+            Button(store.releases.isPinned(item) ? "Unpin" : "Pin", systemImage: store.releases.isPinned(item) ? "pin.slash" : "pin") {
+                store.releases.setPinned(!store.releases.isPinned(item), for: item)
+            }
+            if store.releases.isPinned(item) {
+                Button("Move Up", systemImage: "arrow.up") {
+                    let index = store.releases.pinnedKeys.firstIndex { item.keys.contains($0) } ?? 0
+                    store.releases.movePinned(item, to: index - 1)
+                }
+                Button("Move Down", systemImage: "arrow.down") {
+                    let index = store.releases.pinnedKeys.firstIndex { item.keys.contains($0) } ?? 0
+                    store.releases.movePinned(item, to: index + 1)
+                }
+            }
+            Divider()
             groupMenu(item)
             Divider()
             if let app = item.app {
