@@ -28,6 +28,32 @@ final class ReleaseServicesTests: XCTestCase {
         XCTAssertNotNil(AppStoreMetadataValidation.error(for: .promotionalText, value: String(repeating: "x", count: 171)))
         XCTAssertNotNil(AppStoreMetadataValidation.error(for: .keywords, value: String(repeating: "é", count: 51)))
     }
+
+    func testReleaseCommitSelectionFiltersNoiseAndReportsBudgetOmissions() {
+        let commits = [
+            UnshippedCommit(id: "1", author: "a", date: "2026-12-01", message: "Fix checkout crash"),
+            UnshippedCommit(id: "2", author: "a", date: "2026-12-02", message: "Merge branch feature"),
+            UnshippedCommit(id: "3", author: "a", date: "2026-12-03", message: "Bump version to 2.0"),
+            UnshippedCommit(id: "4", author: "a", date: "2026-12-04", message: "Improve onboarding")
+        ]
+        let selection = ReleaseCommitFilter.select(commits, budget: 40)
+        XCTAssertEqual(selection.included.map(\.id), ["1"])
+        XCTAssertEqual(selection.omittedCount, 3)
+        XCTAssertTrue(selection.omittedReasons.contains("merge, version bump, test, or maintenance commits"))
+        XCTAssertTrue(selection.omittedReasons.contains("context budget"))
+    }
+
+    func testScreenshotValidationRejectsUnsupportedFilesAndDimensions() {
+        XCTAssertNil(ScreenshotValidation.error(for: .init(fileName: "one.png", displayType: "APP_IPHONE_67", width: 1290, height: 2796)))
+        XCTAssertNotNil(ScreenshotValidation.error(for: .init(fileName: "one.gif", displayType: "APP_IPHONE_67", width: 1290, height: 2796)))
+        XCTAssertNotNil(ScreenshotValidation.error(for: .init(fileName: "one.jpg", displayType: "APP_IPHONE_67", width: 0, height: 2796)))
+    }
+
+    func testLocalizationFieldLookupSupportsStaleStateChecks() {
+        let localization = AppStoreVersionLocalization(id: "l", locale: "en-US", whatsNew: "old")
+        XCTAssertEqual(localization.value(for: .whatsNew), "old")
+        XCTAssertNil(localization.value(for: .description))
+    }
     private let key = P256.Signing.PrivateKey()
     private var credentials: AppStoreCredentials {
         AppStoreCredentials(issuerID: "issuer", keyID: "KEY123", privateKey: key.pemRepresentation)

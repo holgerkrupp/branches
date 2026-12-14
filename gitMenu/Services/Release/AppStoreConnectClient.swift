@@ -50,6 +50,7 @@ nonisolated public enum AppStoreConnectError: LocalizedError, Equatable {
     case unauthorized
     case server(status: Int, message: String)
     case invalidResponse
+    case staleState
 
     public var errorDescription: String? {
         switch self {
@@ -57,6 +58,7 @@ nonisolated public enum AppStoreConnectError: LocalizedError, Equatable {
         case .unauthorized: return "App Store Connect rejected the key. Check the Issuer ID, Key ID and .p8 file."
         case let .server(status, message): return "App Store Connect error \(status): \(message)"
         case .invalidResponse: return "App Store Connect sent an unexpected response."
+        case .staleState: return "App Store Connect changed since it was reviewed. Refresh before writing."
         }
     }
 }
@@ -248,6 +250,24 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         return Self.localization(resource)
     }
 
+    public func updateLocalizationIfUnchanged(versionID: String, localizationID: String, expected: AppStoreVersionLocalization, field: AppStoreMetadataField, value: String?) async throws -> AppStoreVersionLocalization {
+        guard let current = try await localizations(versionID: versionID).first(where: { $0.id == localizationID }) else { throw AppStoreConnectError.staleState }
+        guard current.value(for: field) == expected.value(for: field) else { throw AppStoreConnectError.staleState }
+        return try await updateLocalization(id: localizationID, field: field, value: value)
+    }
+
+    /// Associates an already processed build with an editable version.
+    public func associateBuild(versionID: String, buildID: String) async throws {
+        let body: [String: Any] = ["data": ["type": "builds", "id": buildID]]
+        _ = try await data(url("/v1/appStoreVersions/\(versionID)/relationships/build"), method: "PATCH", body: try JSONSerialization.data(withJSONObject: body), accepted: [204])
+    }
+
+    /// Submits one version to App Review. Apple performs the completeness checks.
+    public func submitVersion(versionID: String) async throws {
+        let body: [String: Any] = ["data": ["type": "appStoreVersionSubmissions", "relationships": ["appStoreVersion": ["data": ["type": "appStoreVersions", "id": versionID]]]]]
+        _ = try await data(url("/v1/appStoreVersionSubmissions"), method: "POST", body: try JSONSerialization.data(withJSONObject: body), accepted: [201])
+    }
+
     /// The newest TestFlight build of every platform. `expected` platforms missing from
     /// the app's most recent builds are asked for one by one.
     public func latestBuilds(appID: String, expected: Set<AppStorePlatform>) async throws -> [AppStorePlatform: AppStoreBuild] {
@@ -276,9 +296,11 @@ nonisolated public struct AppStoreConnectClient: Sendable {
                   let found = platform ?? release?.attributes?.platform.flatMap(AppStorePlatform.init(rawValue:)),
                   result[found] == nil else { continue }
             result[found] = AppStoreBuild(
+                id: resource.id,
                 version: release?.attributes?.version,
                 buildNumber: number,
-                uploadedDate: Self.date(resource.attributes?.uploadedDate)
+                uploadedDate: Self.date(resource.attributes?.uploadedDate),
+                processingState: resource.attributes?.processingState
             )
         }
         return result
@@ -314,6 +336,7 @@ nonisolated public struct AppStoreConnectClient: Sendable {
             let promotionalText: String?
             let supportUrl: String?
             let whatsNew: String?
+            let processingState: String?
         }
         struct Resource: Decodable {
             let type: String

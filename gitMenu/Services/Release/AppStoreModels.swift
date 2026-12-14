@@ -158,16 +158,93 @@ nonisolated public enum AppStoreMetadataValidation {
     }
 }
 
+extension AppStoreVersionLocalization {
+    public func value(for field: AppStoreMetadataField) -> String? {
+        switch field {
+        case .description: description
+        case .keywords: keywords
+        case .marketingURL: marketingURL?.absoluteString
+        case .promotionalText: promotionalText
+        case .supportURL: supportURL?.absoluteString
+        case .whatsNew: whatsNew
+        }
+    }
+}
+
 /// A TestFlight build.
 nonisolated public struct AppStoreBuild: Codable, Hashable, Sendable {
+    public let id: String?
     public let version: String?
     public let buildNumber: String
     public let uploadedDate: Date?
+    public let processingState: String?
 
-    public init(version: String?, buildNumber: String, uploadedDate: Date?) {
+    public init(id: String? = nil, version: String?, buildNumber: String, uploadedDate: Date?, processingState: String? = nil) {
+        self.id = id
         self.version = version
         self.buildNumber = buildNumber
         self.uploadedDate = uploadedDate
+        self.processingState = processingState
+    }
+}
+
+nonisolated public struct ReleaseCommitSelection: Equatable, Sendable {
+    public let included: [UnshippedCommit]
+    public let omittedCount: Int
+    public let omittedReasons: [String]
+
+    public init(included: [UnshippedCommit], omittedCount: Int, omittedReasons: [String]) {
+        self.included = included
+        self.omittedCount = omittedCount
+        self.omittedReasons = omittedReasons
+    }
+}
+
+nonisolated public enum ReleaseCommitFilter {
+    public static func select(_ commits: [UnshippedCommit], budget: Int = 6_000) -> ReleaseCommitSelection {
+        let excluded = commits.filter { isMerge($0.message) || isMaintenance($0.message) }
+        let candidates = commits.filter { !isMerge($0.message) && !isMaintenance($0.message) }
+        var used = 0
+        var included: [UnshippedCommit] = []
+        for commit in candidates {
+            let cost = commit.message.count + 8
+            guard used + cost <= budget || included.isEmpty else { break }
+            included.append(commit)
+            used += cost
+        }
+        return ReleaseCommitSelection(included: included, omittedCount: commits.count - included.count,
+                                      omittedReasons: [excluded.isEmpty ? nil : "merge, version bump, test, or maintenance commits", included.count < candidates.count ? "context budget" : nil].compactMap { $0 })
+    }
+
+    private static func isMerge(_ message: String) -> Bool { message.lowercased().hasPrefix("merge ") }
+    private static func isMaintenance(_ message: String) -> Bool {
+        let value = message.lowercased()
+        return value.range(of: #"\b(version|build)\s*(bump|number|to)\b|\b(chore|test|tests|maintenance|ci|deps?)\b"#, options: .regularExpression) != nil
+    }
+}
+
+nonisolated public struct ScreenshotCandidate: Equatable, Sendable {
+    public let fileName: String
+    public let displayType: String
+    public let width: Int
+    public let height: Int
+
+    public init(fileName: String, displayType: String, width: Int, height: Int) {
+        self.fileName = fileName
+        self.displayType = displayType
+        self.width = width
+        self.height = height
+    }
+}
+
+nonisolated public enum ScreenshotValidation {
+    public static let supportedExtensions: Set<String> = ["png", "jpg", "jpeg"]
+
+    public static func error(for candidate: ScreenshotCandidate) -> String? {
+        let ext = candidate.fileName.split(separator: ".").last.map(String.init)?.lowercased()
+        guard let ext, supportedExtensions.contains(ext) else { return "Screenshots must be PNG, JPG, or JPEG files." }
+        guard candidate.width > 0, candidate.height > 0 else { return "Screenshot dimensions must be positive." }
+        return nil
     }
 }
 
