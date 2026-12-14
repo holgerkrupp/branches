@@ -1,5 +1,14 @@
 import SwiftUI
 
+private struct WorkNextCandidate: Identifiable {
+    let id: String
+    let item: SidebarItem
+    let title: String
+    let detail: String
+    let mode: RepositoryDetailMode
+    let rank: Int
+}
+
 /// Everything across all apps and repositories, to see what to tackle next.
 struct DashboardView: View {
     let releases: ReleaseStore
@@ -46,6 +55,7 @@ struct DashboardView: View {
             assistant
             revenue
             attention
+            workNext
             nextSteps
             reviews
             issues
@@ -213,6 +223,53 @@ struct DashboardView: View {
     }
 
     // MARK: - Plans
+
+    @ViewBuilder
+    private var workNext: some View {
+        let planCandidates = items.flatMap { item -> [WorkNextCandidate] in
+            let plan = releases.plan(for: item.repository, appID: item.app?.id)
+            let focus = item.repository.map(releases.focus(for:)) ?? PortfolioFocus()
+            return plan.tasks.filter { !$0.isDone && $0.triage.priority != .notNow }
+                .enumerated().compactMap { index, task in
+                    let triage = task.triage
+                    guard triage.priority == .must || triage.isQuickWin(state: .actionable) else { return nil }
+                    let reason = triage.isQuickWin(state: .actionable) ? "High impact · small effort" : "Must do"
+                    return WorkNextCandidate(id: "plan:\(item.key):\(task.id)", item: item, title: task.title, detail: "\(reason) · \(focus.category.displayName)", mode: .plan, rank: triage.isQuickWin(state: .actionable) ? 1 : index)
+                }
+        }
+        let issueCandidates = hostedItems.flatMap { entry -> [WorkNextCandidate] in
+            let focus = entry.item.repository.map(releases.focus(for:)) ?? PortfolioFocus()
+            return (releases.issueList(entry.remote, open: true) ?? []).compactMap { issue in
+                let triage = releases.triage(for: RemoteIssueTriageKey(repository: entry.item.repository?.stableKey ?? entry.remote.id, number: issue.number))
+                guard triage.priority == .must || triage.isQuickWin(state: .actionable) else { return nil }
+                let reason = triage.isQuickWin(state: .actionable) ? "High impact · small effort" : "Must do"
+                return WorkNextCandidate(id: "issue:\(entry.remote.id):\(issue.number)", item: entry.item, title: issue.title, detail: "\(reason) · \(focus.category.displayName)", mode: .issues, rank: triage.isQuickWin(state: .actionable) ? 1 : 0)
+            }
+        }
+        let candidates = Array((planCandidates + issueCandidates).sorted { lhs, rhs in
+            if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }.prefix(3))
+
+        Section("Work Next") {
+            if candidates.isEmpty {
+                Text("Triage work in Issues or Plan to build this shortlist.").foregroundStyle(.secondary)
+            }
+            ForEach(candidates) { candidate in
+                link(candidate.item, candidate.mode) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(candidate.title).lineLimit(2)
+                        Text("\(candidate.item.name) · \(candidate.detail)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if !candidates.isEmpty {
+                Text("Ranked from local priority and estimates; blocked or incomplete sources are not treated as ready.")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+        }
+    }
 
     @ViewBuilder
     private var nextSteps: some View {

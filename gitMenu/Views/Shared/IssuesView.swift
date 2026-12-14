@@ -133,7 +133,7 @@ struct IssuesView: View {
 
     private func row(_ issue: RemoteIssue) -> some View {
         let triage = releases.triage(for: RemoteIssueTriageKey(repository: remote.id, number: issue.number))
-        VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: 3) {
             Text(issue.title).lineLimit(2)
             HStack(spacing: 6) {
                 Text("#\(issue.number)")
