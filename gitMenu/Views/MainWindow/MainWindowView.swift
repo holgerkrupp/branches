@@ -36,8 +36,11 @@ struct MainWindowView: View {
                 .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 360)
         } detail: {
             if portfolio {
-                Form { ProceedsSection(releases: store.releases, mapping: nil) }
-                    .formStyle(.grouped)
+                ScopedOverview(store: store, repositories: store.visibleRepositories, app: nil) { repository in
+                    store.selectRepository(repository)
+                    store.detailMode = .overview
+                    portfolio = false
+                }
                     .navigationTitle("Overview")
             } else if let repository = store.selectedRepository {
                 RepositoryDetailView(store: store, subscriptionManager: subscriptionManager, repository: repository)

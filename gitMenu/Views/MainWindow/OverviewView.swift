@@ -11,6 +11,17 @@ struct OverviewView: View {
     private var releases: ReleaseStore { store.releases }
 
     var body: some View {
+        ScopedOverview(store: store, repositories: [repository], app: repository) { _ in
+            showingDetails = true
+        }
+        .sheet(isPresented: $showingDetails) {
+            details.frame(minWidth: 520, minHeight: 420)
+        }
+    }
+
+    @State private var showingDetails = false
+
+    private var details: some View {
         Form {
             if let mapping = releases.mapping(for: repository) {
                 AppStorePanelView(store: store, repository: repository, mapping: mapping) {
@@ -113,5 +124,96 @@ struct OverviewView: View {
                 .accessibilityLabel("Open commit on the web")
             }
         }
+    }
+}
+
+/// Both scopes read the same release cache. A missing app mapping must never
+/// fall through to the vendor-wide proceeds calculation.
+struct ScopedOverview: View {
+    let store: GitMenuStore
+    let repositories: [Repository]
+    let app: Repository?
+    let open: (Repository) -> Void
+    @State private var showAll = false
+
+    private func attention(_ repository: Repository) -> String? {
+        if store.releases.errors[repository.stableKey] != nil {
+            return String(localized: "Release refresh failed")
+        }
+        if let version = store.releases.status(for: repository)?.current,
+           version.state.contains("REJECTED") || version.state == "INVALID_BINARY" {
+            return "\(version.versionString) · \(version.stateTitle)"
+        }
+        if let count = store.releases.unshippedState(for: repository)?.count, count > 0 {
+            return String(localized: "\(count) unshipped commits")
+        }
+        return nil
+    }
+
+    private func name(_ repository: Repository) -> String {
+        store.releases.mapping(for: repository)?.appName ?? repository.name
+    }
+
+    var body: some View {
+        let attentionRows = repositories.filter { attention($0) != nil }.sorted {
+            priority($0) < priority($1)
+        }
+        Form {
+            Section {
+                if let app {
+                    Label(name(app), systemImage: "app")
+                    if let mapping = store.releases.mapping(for: app) { Text(mapping.platform.title) }
+                } else {
+                    Label("Portfolio Overview", systemImage: "square.grid.2x2")
+                    Text("Visible repositories and linked apps").foregroundStyle(.secondary)
+                }
+            }
+            Section("Needs attention") {
+                ForEach(showAll ? attentionRows : Array(attentionRows.prefix(3))) { repository in
+                    Button { open(repository) } label: {
+                        LabeledContent(name(repository), value: attention(repository) ?? "")
+                    }
+                }
+                if attentionRows.count > 3 {
+                    Button(showAll ? "Show less" : "View all") { showAll.toggle() }
+                }
+                if attentionRows.isEmpty {
+                    Text("No attention items in available data.")
+                }
+            }
+            if let app {
+                if let mapping = store.releases.mapping(for: app) {
+                    ProceedsSection(releases: store.releases, mapping: mapping)
+                } else {
+                    Section("Annual proceeds") { Text("No App Store app linked.") }
+                }
+            } else {
+                ProceedsSection(releases: store.releases, mapping: nil)
+            }
+            Section("Status") {
+                ForEach(repositories) { repository in
+                    Button { open(repository) } label: {
+                        VStack(alignment: .leading) {
+                            Text(name(repository))
+                            if let current = store.releases.status(for: repository)?.current {
+                                Label("\(current.versionString) · \(current.stateTitle)", systemImage: current.symbolName)
+                            } else {
+                                Text("Release status unavailable")
+                            }
+                            if let fetched = store.releases.status(for: repository)?.fetchedAt {
+                                Text(fetched, style: .relative).font(.caption)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func priority(_ repository: Repository) -> Int {
+        if let state = store.releases.status(for: repository)?.current?.state,
+           state.contains("REJECTED") || state == "INVALID_BINARY" { return 0 }
+        return store.releases.errors[repository.stableKey] == nil ? 2 : 1
     }
 }
