@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import AppIntents
 import SwiftUI
 
@@ -103,6 +104,41 @@ struct MenuBarGitApp: App {
                 agents: agents
             )
             .managesActivationPolicy()
+        }
+        .commands {
+            CommandGroup(after: .windowArrangement) {
+                Button("Open Branches Window") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.windows.first { $0.identifier?.rawValue == MacWindowID.main.rawValue }?.makeKeyAndOrderFront(nil)
+                }
+                Button("Refresh") {
+                    Task {
+                        await CachingTransport.$asksServer.withValue(true) {
+                            await store.refreshInBackground()
+                        }
+                    }
+                }
+            }
+            CommandMenu("View") {
+                Button("Show Portfolio Overview") { store.showsDashboard = true }
+                    .keyboardShortcut("1", modifiers: [.command])
+                Button("Toggle Sidebar") { NSApp.keyWindow?.firstResponder?.tryToPerform(#selector(NSSplitViewController.toggleSidebar(_:)), with: nil) }
+                    .keyboardShortcut("s", modifiers: [.command, .control])
+            }
+            CommandMenu("Repository") {
+                Button("Show in Finder") {
+                    if let repository = store.selectedRepository, !repository.source.isRemote {
+                        NSWorkspace.shared.activateFileViewerSelecting([repository.url])
+                    }
+                }
+                .disabled(store.selectedRepository?.source.isRemote != false)
+                Button("Copy Repository URL") {
+                    guard let url = store.selectedRepository?.originWebURL else { return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                }
+                .disabled(store.selectedRepository?.originWebURL == nil)
+            }
         }
     }
 }

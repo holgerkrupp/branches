@@ -10,6 +10,7 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0")
     ],
     targets: [
+        .target(name: "IntegrationModels", path: "gitMenu/Models/Integration"),
         .target(name: "GitMenuArchitecture", path: "gitMenu/Models/Architecture"),
         .target(name: "LaunchRouting", path: "gitMenu/Models/Launch"),
         .target(
@@ -38,7 +39,7 @@ let package = Package(
             path: "Packages/ESASubscriptionsKit/Tests",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
-        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices", "LibraryServices", "MCPServices", "KeychainStorage", "AssistantServices", "LaunchRouting"], path: "Tests")
+        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices", "IntegrationModels", "LibraryServices", "MCPServices", "KeychainStorage", "AssistantServices", "LaunchRouting"], path: "Tests")
     ],
     swiftLanguageModes: [.v5]
 )
