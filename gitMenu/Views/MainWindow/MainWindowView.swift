@@ -82,6 +82,11 @@ struct MainWindowView: View {
                     row(repository)
                         .tag(repository.id)
                         .contextMenu {
+                            if !repository.source.isRemote {
+                                Button("Show in Finder") {
+                                    NSWorkspace.shared.activateFileViewerSelecting([repository.url])
+                                }
+                            }
                             Button("Hide Repository") { store.releases.setHidden(true, for: repository) }
                             Button("Remove from List", role: .destructive) { store.removeRepository(repository) }
                         }

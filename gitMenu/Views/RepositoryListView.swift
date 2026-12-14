@@ -101,6 +101,11 @@ struct RepositoryListView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+            if !repository.source.isRemote {
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([repository.url])
+                }
+            }
             Button("Remove from List", role: .destructive) {
                 onRemove(repository)
             }
