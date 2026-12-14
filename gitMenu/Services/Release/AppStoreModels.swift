@@ -159,7 +159,7 @@ nonisolated public enum AppStoreMetadataValidation {
 }
 
 extension AppStoreVersionLocalization {
-    public func value(for field: AppStoreMetadataField) -> String? {
+    nonisolated public func value(for field: AppStoreMetadataField) -> String? {
         switch field {
         case .description: description
         case .keywords: keywords

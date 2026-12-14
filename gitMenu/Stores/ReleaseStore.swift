@@ -675,6 +675,10 @@ final class ReleaseStore {
         return Self.credentials(in: secrets).map { AppStoreConnectClient(credentials: $0, transport: transport) }
     }
 
+    /// The release editor uses the same authenticated client and transport as
+    /// synchronization. Mutating operations remain in the editor behind review.
+    func releaseClient() -> AppStoreConnectClient? { appStoreClient }
+
     /// Checks the key against App Store Connect and stores it only if it works.
     func saveAppStoreCredentials(_ credentials: AppStoreCredentials) async throws {
         try await AppStoreConnectClient(credentials: credentials, transport: transport).validate()
