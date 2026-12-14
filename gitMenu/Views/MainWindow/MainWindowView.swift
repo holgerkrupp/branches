@@ -16,6 +16,8 @@ struct MainWindowView: View {
     @State private var portfolio = false
     @State private var proceeds = ProceedsSelection()
     @State private var search = ""
+    @FocusState private var searching: Bool
+    @State private var columns = NavigationSplitViewVisibility.all
     @State private var filter = SidebarFilter.all
 
     private var repositories: [Repository] {
@@ -31,7 +33,7 @@ struct MainWindowView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             sidebar
                 .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 360)
         } detail: {
@@ -57,6 +59,7 @@ struct MainWindowView: View {
             }
         }
         .environment(proceeds)
+        .focusedSceneValue(\.branchesWindow, windowActions)
         .onAppear { store.repositoryViewDidAppear() }
         .onDisappear { store.repositoryViewDidDisappear() }
         .alert("Couldn’t Complete Git Operation", isPresented: Binding(
@@ -70,6 +73,20 @@ struct MainWindowView: View {
         .sheet(isPresented: $subscriptionManager.isPaywallPresented) {
             SubscriptionPaywallView(subscriptionManager: subscriptionManager)
         }
+    }
+
+    private var windowActions: BranchesWindowActions {
+        let flows = RepositoryActions(store: store, subscriptionManager: subscriptionManager)
+        let repository = portfolio ? nil : store.selectedRepository
+        return BranchesWindowActions(
+            openLocal: flows.open, clone: flows.clone, importing: store.isImportingRepository,
+            portfolio: { portfolio = true },
+            search: { columns = .all; searching = true },
+            refresh: { Task { await store.refreshInBackground() } },
+            overview: repository.map { _ in { store.detailMode = .overview } },
+            history: repository.map { _ in { store.detailMode = .history } },
+            repository: repository
+        )
     }
 
     private var sidebar: some View {
@@ -131,6 +148,7 @@ struct MainWindowView: View {
             .padding(10)
         }
         .searchable(text: $search, placement: .sidebar, prompt: "Search repositories")
+        .searchFocused($searching)
     }
 
     private func row(_ repository: Repository) -> some View {
