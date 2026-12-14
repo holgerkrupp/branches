@@ -16,9 +16,11 @@ nonisolated public struct AppStoreCredentials: Codable, Equatable, Sendable {
 nonisolated public struct AppStoreApp: Codable, Hashable, Sendable, Identifiable {
     public let id: String
     public let name: String
+    public let sku: String?
     public let bundleID: String
 
-    public init(id: String, name: String, bundleID: String) {
+    public init(id: String, name: String, bundleID: String, sku: String? = nil) {
+        self.sku = sku
         self.id = id
         self.name = name
         self.bundleID = bundleID
@@ -45,6 +47,8 @@ nonisolated public enum AppStorePlatform: String, Codable, CaseIterable, Sendabl
 
 /// Link between one repository and one App Store app.
 nonisolated public struct AppStoreMapping: Codable, Hashable, Sendable {
+    public var sku: String?
+    public var skuIssuer: String?
     public var appID: String
     public var appName: String
     public var platform: AppStorePlatform
@@ -127,6 +131,8 @@ nonisolated public struct AppStoreTransition: Codable, Hashable, Sendable {
 
 /// Everything cached about a linked app.
 nonisolated public struct AppStoreStatus: Codable, Equatable, Sendable {
+    public var sku: String?
+    public var skuIssuer: String?
     public var appID: String
     public var platform: AppStorePlatform
     public var fetchedAt: Date

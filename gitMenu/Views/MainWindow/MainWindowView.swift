@@ -13,6 +13,8 @@ struct MainWindowView: View {
     @Bindable var store: GitMenuStore
     @Bindable var subscriptionManager: SubscriptionManager
 
+    @State private var portfolio = false
+    @State private var proceeds = ProceedsSelection()
     @State private var search = ""
     @State private var filter = SidebarFilter.all
 
@@ -33,7 +35,11 @@ struct MainWindowView: View {
             sidebar
                 .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 360)
         } detail: {
-            if let repository = store.selectedRepository {
+            if portfolio {
+                Form { ProceedsSection(releases: store.releases, mapping: nil) }
+                    .formStyle(.grouped)
+                    .navigationTitle("Overview")
+            } else if let repository = store.selectedRepository {
                 RepositoryDetailView(store: store, subscriptionManager: subscriptionManager, repository: repository)
                     .navigationTitle(repository.name)
                     .navigationSubtitle(repository.path)
@@ -47,6 +53,7 @@ struct MainWindowView: View {
                 }
             }
         }
+        .environment(proceeds)
         .onAppear { store.repositoryViewDidAppear() }
         .onDisappear { store.repositoryViewDidDisappear() }
         .alert("Couldn’t Complete Git Operation", isPresented: Binding(
@@ -64,6 +71,14 @@ struct MainWindowView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
+            Button {
+                portfolio = true
+            } label: {
+                Label("Overview", systemImage: "chart.bar")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
             Picker("Filter", selection: $filter) {
                 ForEach(SidebarFilter.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -73,9 +88,9 @@ struct MainWindowView: View {
             .padding(.vertical, 6)
 
             List(selection: Binding(
-                get: { store.selectedRepository?.id },
+                get: { portfolio ? nil : store.selectedRepository?.id },
                 set: { id in
-                    if let repository = store.repositories.first(where: { $0.id == id }) { store.selectRepository(repository) }
+                    if let repository = store.repositories.first(where: { $0.id == id }) { portfolio = false; store.selectRepository(repository) }
                 }
             )) {
                 ForEach(repositories) { repository in

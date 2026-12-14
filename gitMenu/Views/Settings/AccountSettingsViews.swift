@@ -58,6 +58,7 @@ struct GitHubAccountSettingsView: View {
 struct AppStoreConnectSettingsView: View {
     let store: GitMenuStore
 
+    @State private var vendor = ""
     @State private var issuerID = ""
     @State private var keyID = ""
     @State private var privateKey = ""
@@ -72,6 +73,12 @@ struct AppStoreConnectSettingsView: View {
         GroupBox("App Store Connect (Optional)") {
             VStack(alignment: .leading, spacing: 8) {
                 if let key = releases.appStoreKey {
+                    HStack {
+                        TextField("Sales and Trends vendor number", text: $vendor)
+                        Button("Save Vendor") { releases.setReportingVendor(vendor) }
+                            .disabled(vendor == releases.reportingVendor)
+                    }
+                    .onChange(of: key.issuerID, initial: true) { vendor = releases.reportingVendor }
                     HStack {
                         Label("Key \(key.keyID) · Issuer \(key.issuerID)", systemImage: "checkmark.seal.fill")
                             .foregroundStyle(.green)

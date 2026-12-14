@@ -149,3 +149,28 @@ final class ReleaseServicesTests: XCTestCase {
         XCTAssertEqual(repositories.map(\.isFork), [true])
     }
 }
+
+extension ReleaseServicesTests {
+    func testSummarySalesReportRequestAndErrors() async throws {
+        let period = SalesPeriod.periods(year: 2024, today: Date(timeIntervalSince1970: 1_750_000_000), annual: true)[0]
+        let transport = MockTransport { _ in ("", 404) }
+        let client = AppStoreConnectClient(credentials: credentials, transport: transport)
+        let missing = try await client.sales(vendor: "123", period: period)
+        XCTAssertNil(missing)
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.url?.host, "api.appstoreconnect.apple.com")
+        XCTAssertEqual(request.url?.path, "/v1/salesReports")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/a-gzip")
+        let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") }), [
+            "filter[frequency]": "YEARLY", "filter[reportDate]": "2024-01-01", "filter[reportType]": "SALES",
+            "filter[reportSubType]": "SUMMARY", "filter[version]": "1_0", "filter[vendorNumber]": "123"
+        ])
+        let denied = AppStoreConnectClient(credentials: credentials, transport: MockTransport { _ in ("", 403) })
+        do {
+            _ = try await denied.sales(vendor: "123", period: period)
+            XCTFail("Reporting permission denial must be distinguishable from missing reports")
+        } catch SalesError.access {}
+    }
+}

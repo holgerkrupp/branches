@@ -58,13 +58,21 @@ struct AppStoreMappingSheet: View {
                 Button("Save") {
                     let existing = store.releases.mapping(for: repository)
                     let name = store.releases.apps.first { $0.id == appID }?.name ?? existing?.appName ?? appID
-                    save(AppStoreMapping(
+                    var mapping = AppStoreMapping(
                         appID: appID,
                         appName: name,
                         platform: platform,
                         tagFormat: tagFormat.trimmingCharacters(in: .whitespaces),
                         branch: branch.isEmpty ? nil : branch
-                    ))
+                    )
+                    if let sku = store.releases.apps.first(where: { $0.id == appID })?.sku {
+                        mapping.sku = sku
+                        mapping.skuIssuer = store.releases.appStoreKey?.issuerID
+                    } else if existing?.appID == appID {
+                        mapping.sku = existing?.sku
+                        mapping.skuIssuer = existing?.skuIssuer
+                    }
+                    save(mapping)
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(appID.isEmpty || !tagFormat.contains("{version}"))

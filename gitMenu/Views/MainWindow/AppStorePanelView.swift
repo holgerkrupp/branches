@@ -11,6 +11,8 @@ struct AppStorePanelView: View {
     var body: some View {
         let status = store.releases.status(for: repository)
 
+        ProceedsSection(releases: store.releases, mapping: mapping)
+
         Section("App Store — \(mapping.appName) (\(mapping.platform.title))") {
             if let error = store.releases.errors[repository.stableKey] {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)

@@ -13,6 +13,7 @@ final class ReleaseStore {
     }
 
     private struct State: Codable {
+        var reportingVendors: [String: String]?
         var mappings: [String: AppStoreMapping] = [:]
         var statuses: [String: AppStoreStatus] = [:]
         var hidden: Set<String> = []
@@ -156,7 +157,21 @@ final class ReleaseStore {
         secrets.read(Secret.appStore).flatMap { try? JSONDecoder().decode(AppStoreCredentials.self, from: Data($0.utf8)) }
     }
 
-    private var appStoreClient: AppStoreConnectClient? {
+    let salesReports = SalesReportCache()
+
+    var reportingVendor: String {
+        guard let issuer = appStoreKey?.issuerID else { return "" }
+        return state.reportingVendors?[issuer] ?? ""
+    }
+
+    func setReportingVendor(_ value: String) {
+        guard let issuer = appStoreKey?.issuerID else { return }
+        if state.reportingVendors == nil { state.reportingVendors = [:] }
+        state.reportingVendors?[issuer] = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        save()
+    }
+
+    var appStoreClient: AppStoreConnectClient? {
         guard appStoreKey != nil else { return nil }
         return Self.credentials(in: secrets).map { AppStoreConnectClient(credentials: $0, transport: transport) }
     }

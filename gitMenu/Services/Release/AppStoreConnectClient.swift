@@ -80,12 +80,12 @@ nonisolated public struct AppStoreConnectClient: Sendable {
     }
 
     public func apps() async throws -> [AppStoreApp] {
-        var next: URL? = url("/v1/apps", ["limit": "200", "fields[apps]": "name,bundleId", "sort": "name"])
+        var next: URL? = url("/v1/apps", ["limit": "200", "fields[apps]": "name,bundleId,sku", "sort": "name"])
         var apps: [AppStoreApp] = []
         while let current = next, apps.count < 1_000 {
             let page = try await page(current)
             apps += page.data.map {
-                AppStoreApp(id: $0.id, name: $0.attributes?.name ?? $0.id, bundleID: $0.attributes?.bundleId ?? "")
+                AppStoreApp(id: $0.id, name: $0.attributes?.name ?? $0.id, bundleID: $0.attributes?.bundleId ?? "", sku: $0.attributes?.sku)
             }
             next = page.links?.next.flatMap(URL.init(string:))
         }
@@ -133,6 +133,25 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         )
     }
 
+    func sales(vendor: String, period: SalesPeriod) async throws -> SalesTotals? {
+        let endpoint = url("/v1/salesReports", [
+            "filter[frequency]": period.frequency, "filter[reportDate]": SalesPeriod.stamp(period.start),
+            "filter[reportType]": "SALES", "filter[reportSubType]": "SUMMARY",
+            "filter[version]": "1_0", "filter[vendorNumber]": vendor
+        ])
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue("application/a-gzip", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(try AppStoreConnectToken.make(credentials))", forHTTPHeaderField: "Authorization")
+        let (data, status) = try await transport.send(request)
+        switch status {
+        case 200: return try SalesTotals.parse(data, period: period)
+        case 401: throw SalesError.credentials
+        case 403: throw SalesError.access
+        case 404: return nil
+        default: throw SalesError.fetch(status)
+        }
+    }
+
     // MARK: - Transport
 
     private struct Page: Decodable {
@@ -145,6 +164,7 @@ nonisolated public struct AppStoreConnectClient: Sendable {
         struct Attributes: Decodable {
             let name: String?
             let bundleId: String?
+            let sku: String?
             let versionString: String?
             let appVersionState: String?
             let appStoreState: String?
