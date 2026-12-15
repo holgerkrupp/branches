@@ -76,11 +76,9 @@ struct GitPopoverView: View {
                     Button(action: openRepository) {
                         Label("Open Repository…", systemImage: "folder.badge.plus")
                             .font(.system(size: 13.5, weight: .semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

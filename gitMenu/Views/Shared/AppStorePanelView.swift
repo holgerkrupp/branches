@@ -114,7 +114,7 @@ struct ReleaseEditorView: View {
                             ForEach(versions, id: \.id) { version in Text("\(version.versionString) · \(version.stateTitle)").tag(version.id ?? "") }
                         }
                     }
-                    HStack { TextField("New version", text: $newVersion); Button("Create") { confirmation = .create } }
+                    HStack { TextField("New version", text: $newVersion); Button("Create", systemImage: "plus") { confirmation = .create }.buttonStyle(.bordered) }
                 }
                 if let selectedLocalization {
                     Section("What's New · \(selectedLocalization.locale)") {

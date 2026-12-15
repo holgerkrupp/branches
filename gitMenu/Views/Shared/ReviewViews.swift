@@ -184,8 +184,8 @@ private struct ReviewRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             }
-            Button(review.response == nil ? "Reply…" : "Edit Reply…", action: onReply)
-                .buttonStyle(.borderless)
+            Button(review.response == nil ? "Reply…" : "Edit Reply…", systemImage: "arrowshape.turn.up.left", action: onReply)
+                .buttonStyle(.bordered)
         }
         .padding(.vertical, 2)
     }
@@ -268,7 +268,7 @@ private struct ReplyView: View {
                     Label(errorMessage, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                 }
                 if review.response != nil {
-                    Button("Delete Reply", role: .destructive) { confirmsDelete = true }
+                    Button("Delete Reply", systemImage: "trash", role: .destructive) { confirmsDelete = true }
                         .disabled(isSending)
                 }
             }

@@ -63,20 +63,19 @@ struct SubscriptionPaywallView: View {
                 VStack(spacing: 8) {
                     purchaseButtons
 
-                    Button("Restore Purchases") {
+                    Button("Restore Purchases", systemImage: "arrow.clockwise") {
                         Task { await subscriptionManager.restorePurchases() }
                     }
-                    #if os(macOS)
-                    .buttonStyle(.link)
-                    #endif
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
                     .disabled(subscriptionManager.isProcessingPurchase)
 
-                    Button("Not Now") {
+                    Button("Not Now", role: .cancel) {
                         subscriptionManager.dismissPaywall()
                         dismiss()
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
                     .keyboardShortcut(.cancelAction)
                     .padding(.top, 2)
                 }

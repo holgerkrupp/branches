@@ -79,6 +79,7 @@ struct PlanView: View {
                     .foregroundStyle(task.isDone ? Color.accentColor : Color.secondary)
             }
             .buttonStyle(.borderless)
+            .touchTarget()
             TextField("Task", text: Binding(get: { task.title }, set: { title in edit(task) { $0.title = title } }), axis: .vertical)
                 .labelsHidden()
                 .textFieldStyle(.plain)
@@ -96,6 +97,7 @@ struct PlanView: View {
             Button("Delete Task", systemImage: "trash") { delete(task) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
+                .touchTarget()
                 .foregroundStyle(.secondary)
         }
         .contextMenu {

@@ -300,6 +300,7 @@ struct DashboardView: View {
                                 Label("Complete", systemImage: "circle").labelStyle(.iconOnly)
                             }
                             .buttonStyle(.borderless)
+                            .touchTarget()
                             Text(task.title)
                         }
                     }

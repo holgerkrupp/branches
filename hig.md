@@ -25,6 +25,14 @@ Last reviewed: 2026-11-11. **Application-neutral**. This is an actionable interp
 - **Performance:** don't block UI during layout, indexing, downloads or heavy computation; minimize layout thrash and unnecessary animations; preserve responsiveness while multitasking.
 - **Files and system:** use standard document pickers, share sheets, drag/drop, menus, clipboard, commands, Spotlight, Quick Look and platform integration only where relevant and authorized.
 
+## Actions and Liquid Glass (Branches)
+
+- Sheets and forms put **Cancel** (`.cancellationAction`) and **Save/Done** (`.confirmationAction`) in a native `.toolbar`, never in a hand-built footer. Use `.keyboardShortcut(.cancelAction/.defaultAction)`.
+- Destructive actions (e.g. *Remove Link*) sit in their own Form section or menu, away from Save/Cancel, use `role: .destructive`, and go through a `confirmationDialog` that states the consequence (for example, that the repository or App Store app is not deleted).
+- Standalone actions in content use `.bordered` / `.borderedProminent` (or `.glass` / `.glassProminent` in navigation chrome only) with a label and SF Symbol; avoid small text-only `.borderless` / `.plain` buttons except inline hyperlinks and rows that are themselves tappable.
+- Icon-only buttons need an accessibility label and `.touchTarget()` (44 pt minimum on iOS/iPadOS; native density on macOS).
+- Don't stack glass on glass or add custom materials behind system chrome.
+
 ## Platform adaptations
 
 ### iPhone / iOS

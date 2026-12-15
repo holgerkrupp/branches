@@ -217,7 +217,7 @@ struct MobileRootView: View {
                             Text(repository.host).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Add") { add(repository) }
+                        Button("Add", systemImage: "plus") { add(repository) }
                             .buttonStyle(.bordered)
                     }
                     .selectionDisabled()

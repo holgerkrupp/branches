@@ -90,6 +90,7 @@ struct OverviewView: View {
                 Button("Add Tag to This Commit", systemImage: "tag") { store.promptForTag(on: id) }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
+                    .touchTarget()
                     .help("Add a release tag to this commit")
             }
             if let web = repository.originWebURL {

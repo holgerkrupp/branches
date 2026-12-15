@@ -36,9 +36,11 @@ struct RemoteRepositorySections: View {
                 ForEach(missing) { entry in
                     row(entry.name, detail: entry.address ?? "Local folder", symbol: entry.isRemote ? "network" : "folder.badge.questionmark") {
                         if entry.isRemote, let address = entry.address {
-                            Button("Add") { add(address) }
+                            Button("Add", systemImage: "plus") { add(address) }
+                                .buttonStyle(.bordered)
                         } else {
-                            Button("Locate…") { RepositoryActions(store: store, subscriptionManager: subscriptionManager).open() }
+                            Button("Locate…", systemImage: "folder") { RepositoryActions(store: store, subscriptionManager: subscriptionManager).open() }
+                                .buttonStyle(.bordered)
                                 .help("Choose this repository's folder on this Mac")
                         }
                     }
@@ -57,7 +59,8 @@ struct RemoteRepositorySections: View {
                         detail: remote.host + "/" + remote.path + (remote.isFork ? " · Fork" : "") + (remote.isArchived ? " · Archived" : ""),
                         symbol: "network"
                     ) {
-                        Button("Add") { add(remote.cloneURL) }
+                        Button("Add", systemImage: "plus") { add(remote.cloneURL) }
+                            .buttonStyle(.bordered)
                     }
                 }
             } header: {

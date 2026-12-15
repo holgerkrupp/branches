@@ -134,7 +134,7 @@ struct MainWindowView: View {
             }
             if !store.releases.hasAppStoreCredentials {
                 Button("Connect App Store…", systemImage: "key") { openSettings() }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.bordered)
                     .selectionDisabled()
             }
             if filter == .all {

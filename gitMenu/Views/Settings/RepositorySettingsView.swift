@@ -60,7 +60,8 @@ struct RepositorySettingsView: View {
                         }
                         tags(remote)
                         Spacer()
-                        Button("Add") { store.addRemoteRepository(from: remote.cloneURL) }
+                        Button("Add", systemImage: "plus") { store.addRemoteRepository(from: remote.cloneURL) }
+                            .buttonStyle(.bordered)
                             .help("Browse this repository")
                     }
                 }

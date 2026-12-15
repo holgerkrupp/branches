@@ -36,7 +36,7 @@ struct BranchesOnboardingView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             HStack {
-                if page > 0 { Button("Back") { page -= 1 } }
+                if page > 0 { Button("Back", systemImage: "chevron.backward") { page -= 1 }.buttonStyle(.bordered) }
                 Spacer()
                 Button(page == 3 ? "Get Started" : page == 0 ? "Continue" : "Skip / Continue") {
                     if page == 3 {

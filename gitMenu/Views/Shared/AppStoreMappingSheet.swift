@@ -6,6 +6,7 @@ struct PortfolioFocusEditor: View {
     @State private var focus: PortfolioFocus
     init(releases: ReleaseStore, repository: Repository) { self.releases = releases; self.repository = repository; _focus = State(initialValue: releases.focus(for: repository)) }
     var body: some View {
+        NavigationStack {
         Form {
             Section("Portfolio Focus") {
                 Picker("Category", selection: $focus.category) { ForEach(PortfolioFocusCategory.allCases, id: \.self) { Text($0.displayName).tag($0) } }
@@ -15,7 +16,26 @@ struct PortfolioFocusEditor: View {
                 if focus.reviewDate != nil { DatePicker("Review", selection: Binding(get: { focus.reviewDate ?? .now }, set: { focus.reviewDate = $0 }), displayedComponents: .date) }
                 Text("Focus describes deliberate attention, not app worth or task severity.").font(.caption).foregroundStyle(.secondary)
             }
-        }.formStyle(.grouped).safeAreaInset(edge: .bottom) { HStack { Spacer(); Button("Cancel") { dismiss() }; Button("Save") { releases.setFocus(focus, for: repository); dismiss() }.keyboardShortcut(.defaultAction) }.padding() }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Portfolio Focus")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") { releases.setFocus(focus, for: repository); dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 360)
+        #endif
     }
 }
 
@@ -31,13 +51,14 @@ struct AppStoreMappingSheet: View {
     @State private var branch = ""
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var confirmingRemoval = false
 
     private var canLink: Bool {
         subscriptionManager.canLinkApp(repository.stableKey, appID: appID.isEmpty ? nil : appID, linked: releases.linkedApps)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        NavigationStack {
             Form {
                 Section("Link \(repository.name)") {
                     Picker("App", selection: $appID) {
@@ -62,7 +83,9 @@ struct AppStoreMappingSheet: View {
                 if !canLink {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(PaywallReason.apps.summary).foregroundStyle(.secondary)
-                        Button("Subscribe…", action: subscribe)
+                        Button("Subscribe…", systemImage: "star", action: subscribe)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
                     }
                 } else if !subscriptionManager.isUnlimited, subscriptionManager.freeAppID == nil {
                     Text("The free version stays with the first app you link. Only Pro lets you use others.")
@@ -74,33 +97,53 @@ struct AppStoreMappingSheet: View {
                 if let errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                 }
+                if releases.mapping(for: repository) != nil {
+                    // Separated from Save/Cancel so it is never hit by accident.
+                    Section {
+                        Button("Remove Link", systemImage: "link.badge.minus", role: .destructive) {
+                            confirmingRemoval = true
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityIdentifier("appStoreMapping.removeLink")
+                    }
+                }
             }
             .formStyle(.grouped)
-
-            HStack {
-                if releases.mapping(for: repository) != nil {
-                    Button("Remove Link", role: .destructive) { save(nil) }
+            .navigationTitle("Link App Store App")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("appStoreMapping.cancel")
                 }
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    let existing = releases.mapping(for: repository)
-                    let name = releases.apps.first { $0.id == appID }?.name ?? existing?.appName ?? appID
-                    save(AppStoreMapping(
-                        appID: appID,
-                        appName: name,
-                        tagFormat: tagFormat.trimmingCharacters(in: .whitespaces),
-                        branch: branch.isEmpty ? nil : branch
-                    ))
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        let existing = releases.mapping(for: repository)
+                        let name = releases.apps.first { $0.id == appID }?.name ?? existing?.appName ?? appID
+                        save(AppStoreMapping(
+                            appID: appID,
+                            appName: name,
+                            tagFormat: tagFormat.trimmingCharacters(in: .whitespaces),
+                            branch: branch.isEmpty ? nil : branch
+                        ))
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(appID.isEmpty || !tagFormat.contains("{version}") || !canLink)
+                    .accessibilityIdentifier("appStoreMapping.save")
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(appID.isEmpty || !tagFormat.contains("{version}") || !canLink)
             }
-            .padding()
+            .confirmationDialog("Remove link to \(repository.name)?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                Button("Remove Link", role: .destructive) { save(nil) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("\(repository.name) will no longer be connected to its App Store app. The repository and the App Store app are not deleted.")
+            }
         }
         #if os(macOS)
-        .frame(width: 480, height: 390)
+        .frame(width: 480, height: 430)
         #endif
         .task {
             if let mapping = releases.mapping(for: repository) {

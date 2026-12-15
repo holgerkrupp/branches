@@ -141,6 +141,7 @@ struct RefsSheet: View {
                         Button("Delete", systemImage: "trash", role: .destructive) { pending = (name, isTag) }
                             .labelStyle(.iconOnly)
                             .buttonStyle(.borderless)
+                            .touchTarget()
                             .disabled(isWorking)
                             .accessibilityLabel("Delete \(name)")
                     }

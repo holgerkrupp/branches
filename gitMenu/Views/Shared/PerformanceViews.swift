@@ -103,7 +103,8 @@ struct PerformanceSection: View {
                 HStack {
                     TextField("Vendor Number", text: $vendorNumber)
                         .labelsHidden()
-                    Button("Save") { insights.vendorNumber = vendorNumber }
+                    Button("Save", systemImage: "checkmark") { insights.vendorNumber = vendorNumber }
+                        .buttonStyle(.bordered)
                         .disabled(vendorNumber.filter(\.isNumber).isEmpty)
                 }
             }
