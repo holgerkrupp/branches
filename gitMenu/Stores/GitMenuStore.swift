@@ -1059,7 +1059,7 @@ nonisolated private struct RestoredRepositories: Sendable {
 
 extension GitMenuStore {
     var integrationRepositories: [Repository] {
-        visibleRepositories.filter { !$0.source.isRemote || subscriptionManager.canUseRemoteFeatures }
+        visibleRepositories.filter { !isLocked($0) }
     }
 
     func integrationRoute(for repository: Repository, kind: BranchesRoute.Kind) -> BranchesRoute? {
@@ -1067,7 +1067,7 @@ extension GitMenuStore {
         case .repository: return BranchesRoute(kind: kind, stableKey: repository.stableKey)
         case .app:
             guard let mapping = releases.mapping(for: repository) else { return nil }
-            return BranchesRoute(kind: kind, stableKey: mapping.appID + "/" + mapping.platform.rawValue)
+            return BranchesRoute(kind: kind, stableKey: mapping.appID)
         case .plan, .issue: return nil
         }
     }
