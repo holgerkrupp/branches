@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// The add, browse and clone flows shared by the popover and the main window.
@@ -19,7 +20,6 @@ struct RepositoryActions {
 
     func clone() {
         guard !store.isImportingRepository,
-              subscriptionManager.requestAccess(to: .clone, onUnlock: clone),
               let remoteURL = RemoteRepositoryPrompt.requestURL(mode: .clone),
               let destination = RepositoryOpenPanel.chooseCloneDestination(
                 startingAt: startingDirectory?.deletingLastPathComponent()
@@ -28,9 +28,13 @@ struct RepositoryActions {
     }
 
     func browseRemote() {
+        guard subscriptionManager.canAddRepository(nil, existing: store.hostedKeys) else {
+            subscriptionManager.presentPaywall(.repositories, onUnlock: browseRemote)
+            return
+        }
         guard !store.isImportingRepository,
-              subscriptionManager.requestAccess(to: .browse, onUnlock: browseRemote),
               let remoteURL = RemoteRepositoryPrompt.requestURL(mode: .browse) else { return }
         store.addRemoteRepository(from: remoteURL)
     }
 }
+#endif

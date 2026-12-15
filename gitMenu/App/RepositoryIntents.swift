@@ -1,9 +1,10 @@
+#if os(macOS)
 import AppIntents
 
 struct BranchesRepositoryEntity: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Repository"
     static var defaultQuery = BranchesRepositoryQuery()
-    let id: URL
+    let id: String
     let name: String
     var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
 }
@@ -15,13 +16,13 @@ struct BranchesRepositoryQuery: EntityStringQuery {
     private func available() -> [BranchesRepositoryEntity] {
         store.integrationRepositories.compactMap { repository in
             guard let route = store.integrationRoute(for: repository, kind: .repository) else { return nil }
-            return BranchesRepositoryEntity(id: route.url, name: repository.name)
+            return BranchesRepositoryEntity(id: route.url.absoluteString, name: repository.name)
         }
     }
 
     @MainActor func suggestedEntities() async throws -> [BranchesRepositoryEntity] { available() }
 
-    @MainActor func entities(for identifiers: [URL]) async throws -> [BranchesRepositoryEntity] {
+    @MainActor func entities(for identifiers: [String]) async throws -> [BranchesRepositoryEntity] {
         available().filter { identifiers.contains($0.id) }
     }
 
@@ -37,10 +38,10 @@ struct GetUnshippedCount: AppIntent {
     @Dependency private var store: GitMenuStore
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard let route = BranchesRoute(url: repository.id), let target = store.resolve(route),
-              let count = store.releases.unshippedState(for: target)?.count else {
+        guard let url = URL(string: repository.id), let route = BranchesRoute(url: url), let target = store.resolve(route) else {
             return .result(dialog: "Unshipped commit count is unavailable.")
         }
+        let count = store.releases.unshippedCount(for: target)
         return .result(dialog: "\(count) unshipped commits.")
     }
 }
@@ -52,8 +53,8 @@ struct GetBranchesReleaseStatus: AppIntent {
     @Dependency private var store: GitMenuStore
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard let route = BranchesRoute(url: repository.id), let target = store.resolve(route),
-              let current = store.releases.status(for: target)?.current else {
+        guard let url = URL(string: repository.id), let route = BranchesRoute(url: url), let target = store.resolve(route),
+              let current = store.releases.status(for: target)?.platforms.compactMap(\.current).first else {
             return .result(dialog: "Release status is unavailable.")
         }
         return .result(dialog: "Last known release status: \(current.stateTitle).")
@@ -68,3 +69,4 @@ struct BranchesShortcuts: AppShortcutsProvider {
                     shortTitle: "Release Status", systemImageName: "app.badge")
     }
 }
+#endif

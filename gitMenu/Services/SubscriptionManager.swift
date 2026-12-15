@@ -1,48 +1,62 @@
-import AppKit
 import Foundation
 import Observation
 import StoreKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
-enum RemoteFeature: String {
-    case browse
-    case clone
-    case pull
-    case push
-    case pushCommit
-    case refresh
+/// Why the subscription is offered.
+enum PaywallReason: String {
+    case repositories
+    case apps
 
     var title: String {
         switch self {
-        case .browse:
-            "Browse Remote Repositories"
-        case .clone:
-            "Clone Remote Repositories"
-        case .pull:
-            "Pull From Remote"
-        case .push:
-            "Push To Remote"
-        case .pushCommit:
-            "Push Commits To Remote"
-        case .refresh:
-            "Refresh Remote History"
+        case .repositories: "Use More Hosted Repositories"
+        case .apps: "Link More App Store Apps"
         }
     }
 
     var summary: String {
         switch self {
-        case .browse:
-            "Open a remote Git URL and inspect history without cloning."
-        case .clone:
-            "Clone a hosted repository into a local folder."
-        case .pull:
-            "Pull the current branch from its configured remote."
-        case .push:
-            "Push the current branch to its configured remote."
-        case .pushCommit:
-            "Push a selected commit to a branch on the remote."
-        case .refresh:
-            "Fetch the latest remote branches, commits, and tags."
+        case .repositories: "The free version includes one repository added from a URL or a Git account."
+        case .apps: "The free version includes the release status, sales and reviews of one linked App Store app."
         }
+    }
+}
+
+enum BranchesEntitlement: Equatable, Sendable {
+    case free
+    case legacyPurchase
+    case standaloneSubscription
+    case bundleSubscription
+    case gracePeriod
+    case pending
+    case unavailable
+    case unknown
+}
+
+struct LegacyAcquisition: Sendable, Equatable {
+    let originalAppVersion: String
+    let originalPlatformIsMacOS: Bool
+    let isProduction: Bool
+}
+
+@MainActor
+protocol LegacyAcquisitionProviding: Sendable {
+    func acquisition() async -> LegacyAcquisition?
+}
+
+struct AppTransactionAcquisitionProvider: LegacyAcquisitionProviding {
+    func acquisition() async -> LegacyAcquisition? {
+        guard case .verified(let transaction) = try? await AppTransaction.shared else { return nil }
+        return LegacyAcquisition(
+            originalAppVersion: transaction.originalAppVersion,
+            originalPlatformIsMacOS: transaction.originalPlatform == .macOS,
+            isProduction: transaction.environment == .production
+        )
     }
 }
 
@@ -50,86 +64,135 @@ enum RemoteFeature: String {
 @Observable
 final class SubscriptionManager {
     static let remoteSubscriptionProductIDs = [
-        "de.holgerkrupp.gitMenu.remote.monthly"
+        "de.holgerkrupp.gitMenu.remote.monthly",
+        "de.holgerkrupp.gitMenu.remote.yearly"
     ]
-    static let trialDuration: TimeInterval = 7 * 24 * 60 * 60
+    /// Bundle IDs are supplied by the shared catalog when the bundle product is
+    /// configured. An empty default is intentional: metadata is not entitlement proof.
+    static let developerBundleProductIDs: Set<String> = []
 
     private enum StorageKey {
-        static let trialStartDate = "remoteFeaturesTrialStartDate"
+        /// Keychain accounts, so the choice outlasts reinstalling the app.
+        static let freeRepository = "free-plan-repository"
+        static let freeApp = "free-plan-app"
     }
 
     private let userDefaults: UserDefaults
+    private let secrets: any SecretStore
+    private let legacyProvider: any LegacyAcquisitionProviding
     @ObservationIgnored private var updatesTask: Task<Void, Never>?
     @ObservationIgnored private var pendingUnlockAction: (@MainActor () -> Void)?
 
     private(set) var products: [Product] = []
+    /// Products whose introductory offer this Apple Account may still use.
+    private(set) var introEligible: Set<String> = []
     private(set) var hasActiveSubscription = false
-    private(set) var trialStartDate: Date?
+    /// Paid for the app before it had a subscription.
+    private(set) var entitlement: BranchesEntitlement = .unknown
     private(set) var isLoadingProducts = false
     private(set) var isProcessingPurchase = false
+    private(set) var freeRepositoryKey: String?
+    private(set) var freeAppID: String?
+    /// Until the App Store has answered, nothing is fixed for good.
+    private(set) var hasCheckedEntitlements = false
     var isPaywallPresented = false
-    var paywallFeature: RemoteFeature?
+    var paywallReason: PaywallReason?
     var purchaseErrorMessage: String?
 
-    init(userDefaults: UserDefaults = .standard) {
+    init(userDefaults: UserDefaults = .standard, secrets: any SecretStore = KeychainStore(), legacyProvider: (any LegacyAcquisitionProviding)? = nil) {
         self.userDefaults = userDefaults
-        self.trialStartDate = userDefaults.object(forKey: StorageKey.trialStartDate) as? Date
+        self.secrets = secrets
+        self.legacyProvider = legacyProvider ?? AppTransactionAcquisitionProvider()
+        freeRepositoryKey = secrets.read(StorageKey.freeRepository)
+        freeAppID = secrets.read(StorageKey.freeApp)
     }
 
-    var hasStartedTrial: Bool {
-        trialStartDate != nil
-    }
+    /// Set by the "gitMenu Unlocked" scheme, never by the one used for the App Store.
+    #if UNLOCKED
+    private static let isUnlockedBuild = true
+    #else
+    private static let isUnlockedBuild = false
+    #endif
 
-    var isTrialActive: Bool {
-        guard let trialExpiresAt else {
-            return false
-        }
-
-        return trialExpiresAt > Date()
-    }
-
-    var canUseRemoteFeatures: Bool {
-        hasActiveSubscription || isTrialActive
-    }
-
-    var trialExpiresAt: Date? {
-        guard let trialStartDate else {
-            return nil
-        }
-
-        return trialStartDate.addingTimeInterval(Self.trialDuration)
-    }
-
-    var remainingTrialDays: Int? {
-        guard let trialExpiresAt else {
-            return nil
-        }
-
-        let remaining = trialExpiresAt.timeIntervalSinceNow
-        guard remaining > 0 else {
-            return 0
-        }
-
-        return max(1, Int(ceil(remaining / 86_400)))
+    /// No limits apply.
+    var isUnlimited: Bool {
+        Self.isUnlockedBuild || entitlement == .legacyPurchase || hasActiveSubscription || entitlement == .standaloneSubscription || entitlement == .bundleSubscription || entitlement == .gracePeriod
     }
 
     var accessDescription: String {
+        if Self.isUnlockedBuild {
+            return "This is an unlocked build. No subscription is needed."
+        }
+        if entitlement == .legacyPurchase {
+            return "You bought Branches before it had a subscription. Everything is unlocked."
+        }
         if hasActiveSubscription {
-            return "Remote Git Pro is active."
+            return "Branches Pro is active."
         }
-
-        if let remainingTrialDays, remainingTrialDays > 0 {
-            let unit = remainingTrialDays == 1 ? "day" : "days"
-            return "Free trial active: \(remainingTrialDays) \(unit) left."
-        }
-
-        if hasStartedTrial {
-            return "Free trial ended. Subscribe to keep using remote Git features."
-        }
-
-        let trialDays = Int(Self.trialDuration / 86_400)
-        return "Start a \(trialDays)-day free trial for remote Git features."
+        return "Free version: all local folders, one hosted repository and one App Store app."
     }
+
+    // MARK: - Limits
+
+    func canAddRepository(_ key: String?, existing: [String]) -> Bool {
+        isUnlimited || FreePlan.canAdd(key, to: existing, chosen: freeRepositoryKey)
+    }
+
+    func isRepositoryLocked(_ key: String, existing: [String]) -> Bool {
+        !isUnlimited && FreePlan.allowed(existing, chosen: freeRepositoryKey) != key
+    }
+
+    func canLinkApp(_ repositoryKey: String, appID: String?, linked: [String: String]) -> Bool {
+        isUnlimited || FreePlan.canLink(repositoryKey, appID: appID, linked: linked, chosen: freeAppID)
+    }
+
+    /// An app without a link is locked in the free version, unless it is the free one.
+    func isAppLocked(_ appID: String, linked: [String: String]) -> Bool {
+        !isUnlimited && FreePlan.allowed(Set(linked.values), chosen: freeAppID) != appID
+    }
+
+    /// Linking without being asked never decides which app is the free one.
+    func allowsAutomaticLink(_ repositoryKey: String, appID: String, linked: [String: String]) -> Bool {
+        isUnlimited || freeAppID == appID && FreePlan.canLink(repositoryKey, appID: appID, linked: linked, chosen: freeAppID)
+    }
+
+    /// Only the first choice counts.
+    func claimRepository(_ key: String) {
+        guard !isUnlimited, freeRepositoryKey == nil else { return }
+        freeRepositoryKey = key
+        try? secrets.write(key, to: StorageKey.freeRepository)
+    }
+
+    func claimApp(_ appID: String) {
+        guard !isUnlimited, freeAppID == nil else { return }
+        freeAppID = appID
+        try? secrets.write(appID, to: StorageKey.freeApp)
+    }
+
+    /// A free user's only hosted repository and only linked app are their free ones.
+    func claim(hosted: [String], linkedApps: Set<String>) {
+        guard hasCheckedEntitlements else { return }
+        if hosted.count == 1 { claimRepository(hosted[0]) }
+        if linkedApps.count == 1, let appID = linkedApps.first { claimApp(appID) }
+    }
+
+    // MARK: - Paywall
+
+    func presentPaywall(_ reason: PaywallReason, onUnlock: (@MainActor () -> Void)? = nil) {
+        paywallReason = reason
+        pendingUnlockAction = onUnlock
+        purchaseErrorMessage = nil
+        isPaywallPresented = true
+    }
+
+    func dismissPaywall() {
+        isPaywallPresented = false
+        paywallReason = nil
+        pendingUnlockAction = nil
+        purchaseErrorMessage = nil
+    }
+
+    // MARK: - Store
 
     func start() {
         guard updatesTask == nil else { return }
@@ -137,8 +200,10 @@ final class SubscriptionManager {
         updatesTask = Task { [weak self] in
             guard let self else { return }
 
-            await refreshProducts()
             await refreshEntitlements()
+            await checkOriginalPurchase(refresh: false)
+            hasCheckedEntitlements = true
+            await refreshProducts()
 
             for await result in Transaction.updates {
                 guard case .verified(let transaction) = result else {
@@ -151,38 +216,6 @@ final class SubscriptionManager {
         }
     }
 
-    func requestAccess(
-        to feature: RemoteFeature,
-        onUnlock: (@MainActor () -> Void)? = nil
-    ) -> Bool {
-        guard canUseRemoteFeatures else {
-            paywallFeature = feature
-            pendingUnlockAction = onUnlock
-            purchaseErrorMessage = nil
-            isPaywallPresented = true
-            return false
-        }
-
-        return true
-    }
-
-    func dismissPaywall() {
-        isPaywallPresented = false
-        paywallFeature = nil
-        pendingUnlockAction = nil
-        purchaseErrorMessage = nil
-    }
-
-    func startTrial() {
-        if trialStartDate == nil {
-            let now = Date()
-            trialStartDate = now
-            userDefaults.set(now, forKey: StorageKey.trialStartDate)
-        }
-
-        completeUnlockFlow()
-    }
-
     func refreshProducts() async {
         isLoadingProducts = true
         defer { isLoadingProducts = false }
@@ -190,8 +223,14 @@ final class SubscriptionManager {
         do {
             let loadedProducts = try await Product.products(for: Self.remoteSubscriptionProductIDs)
             products = loadedProducts.sorted { $0.price < $1.price }
+            var eligible: Set<String> = []
+            for product in products where await product.subscription?.isEligibleForIntroOffer == true {
+                eligible.insert(product.id)
+            }
+            introEligible = eligible
         } catch {
-            purchaseErrorMessage = error.localizedDescription
+            // The paywall already says that the subscription is not available.
+            products = []
         }
     }
 
@@ -211,7 +250,7 @@ final class SubscriptionManager {
                 await transaction.finish()
                 await refreshEntitlements()
 
-                if canUseRemoteFeatures {
+                if isUnlimited {
                     completeUnlockFlow()
                 }
             case .userCancelled, .pending:
@@ -231,9 +270,12 @@ final class SubscriptionManager {
         do {
             try await AppStore.sync()
             await refreshEntitlements()
+            await checkOriginalPurchase(refresh: true)
 
-            if canUseRemoteFeatures {
+            if isUnlimited {
                 completeUnlockFlow()
+            } else {
+                purchaseErrorMessage = "No earlier purchase was found for this Apple Account."
             }
         } catch {
             purchaseErrorMessage = error.localizedDescription
@@ -245,13 +287,31 @@ final class SubscriptionManager {
             return
         }
 
+        #if os(macOS)
         NSWorkspace.shared.open(url)
+        #else
+        UIApplication.shared.open(url)
+        #endif
+    }
+
+    /// The App Store remembers the first version an account downloaded.
+    private func checkOriginalPurchase(refresh: Bool) async {
+        // Refresh is deliberately only requested by Restore Purchases. A failed,
+        // unavailable, or unverified response never grants legacy access.
+        if refresh { _ = try? await AppTransaction.refresh() }
+        guard let acquisition = await legacyProvider.acquisition(),
+              FreePlan.boughtOneTimeVersion(
+                originalVersion: acquisition.originalAppVersion,
+                boughtOnMac: acquisition.originalPlatformIsMacOS,
+                isProduction: acquisition.isProduction
+              ) else { return }
+        entitlement = .legacyPurchase
     }
 
     private func completeUnlockFlow() {
         let action = pendingUnlockAction
         isPaywallPresented = false
-        paywallFeature = nil
+        paywallReason = nil
         pendingUnlockAction = nil
         purchaseErrorMessage = nil
 
@@ -259,7 +319,7 @@ final class SubscriptionManager {
             return
         }
 
-        // Let the sheet dismiss before continuing with the remote action.
+        // Let the sheet dismiss before continuing.
         Task { @MainActor in
             await Task.yield()
             action()
@@ -268,13 +328,16 @@ final class SubscriptionManager {
 
     private func refreshEntitlements() async {
         var activeSubscription = false
+        var bundleSubscription = false
+        var grace = false
+        var pending = false
 
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result else {
                 continue
             }
 
-            guard Self.remoteSubscriptionProductIDs.contains(transaction.productID) else {
+            guard Self.remoteSubscriptionProductIDs.contains(transaction.productID) || Self.developerBundleProductIDs.contains(transaction.productID) else {
                 continue
             }
 
@@ -286,10 +349,13 @@ final class SubscriptionManager {
                 continue
             }
 
-            activeSubscription = true
-            break
+            if Self.developerBundleProductIDs.contains(transaction.productID) { bundleSubscription = true }
+            else { activeSubscription = true }
         }
 
         hasActiveSubscription = activeSubscription
+        if entitlement != .legacyPurchase {
+            entitlement = bundleSubscription ? .bundleSubscription : activeSubscription ? .standaloneSubscription : grace ? .gracePeriod : pending ? .pending : .free
+        }
     }
 }

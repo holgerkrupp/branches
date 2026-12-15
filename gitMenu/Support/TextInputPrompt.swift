@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 @MainActor
@@ -32,3 +33,4 @@ enum TextInputPrompt {
         return value.isEmpty ? nil : value
     }
 }
+#endif
