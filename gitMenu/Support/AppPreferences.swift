@@ -1,11 +1,10 @@
-import AppKit
-import ServiceManagement
-import SwiftUI
+import Foundation
 
 enum AppPreferences {
     static let refreshIntervalKey = "refreshIntervalMinutes"
     static let showDockIconKey = "showDockIcon"
     static let notifyKey = "notifyStatusChanges"
+    static let onboardingCompletedKey = "branches.onboarding.completed"
 
     static let refreshIntervals = [0, 5, 15, 30, 60, 360]
 
@@ -17,7 +16,17 @@ enum AppPreferences {
     static var showsDockIcon: Bool {
         UserDefaults.standard.object(forKey: showDockIconKey) as? Bool ?? true
     }
+
+    static var onboardingCompleted: Bool {
+        get { UserDefaults.standard.bool(forKey: onboardingCompletedKey) }
+        set { UserDefaults.standard.set(newValue, forKey: onboardingCompletedKey) }
+    }
 }
+
+#if os(macOS)
+import AppKit
+import ServiceManagement
+import SwiftUI
 
 enum LaunchAtStartup {
     static var isEnabled: Bool {
@@ -93,3 +102,4 @@ extension View {
         background(ActivationPolicyWindowObserver())
     }
 }
+#endif

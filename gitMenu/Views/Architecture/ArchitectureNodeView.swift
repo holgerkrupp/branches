@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 struct ArchitectureNodeView: View {
@@ -54,3 +55,4 @@ struct ArchitectureNodeView: View {
         return .secondary.opacity(isHovered ? 0.55 : 0.22)
     }
 }
+#endif

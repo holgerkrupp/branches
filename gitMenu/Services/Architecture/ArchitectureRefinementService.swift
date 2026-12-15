@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 #if SWIFT_PACKAGE
 import GitMenuArchitecture
@@ -66,3 +67,4 @@ nonisolated public struct NoOpArchitectureRefinementProvider: ArchitectureRefine
     public var unavailabilityReason: String? { nil }
     public func refinement(for architecture: RepositoryArchitecture) async throws -> ArchitectureRefinement { .init() }
 }
+#endif

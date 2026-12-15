@@ -1,11 +1,10 @@
 A lightweight Git client for the menu bar.
 
-Open local repositories for free, inspect commit history, commit working-tree changes, and manage branches from the menu bar. Remote browsing, clone, pull, and push are unlocked through a subscription with a free trial.
+Open local repositories for free, inspect commit history, commit working-tree changes, and manage branches from the menu bar. The free version also includes one hosted repository added from a URL or Git account and one linked App Store app, both fixed once chosen; a subscription removes both limits. With a token that has write access you can create and delete tags and branches and create, edit, comment on, close and reopen issues on GitHub, GitLab, Codeberg and self-hosted servers.
 
-### Annual App Store proceeds
+On a new Mac install a welcome window asks how Branches should start: menu bar first, or with the main window open. The menu bar extra is available either way, and the choice can be changed in Settings > General.
 
-In Settings, add an App Store Connect key with Sales and Trends report access and save the reporting vendor number. Open **Overview** in the window sidebar for the vendor total, or open a linked repository’s **Overview** for its app. The year picker is shared within the window.
+On the Mac, agents such as Claude Code can read and, if you allow it, edit plans and issues through a local [MCP server](docs/integration/mcp.md). It is off by default.
 
-Branches reads [Summary Sales reports](https://developer.apple.com/help/app-store-connect/reference/reporting/summary-sales-report/). Each row contributes signed units multiplied by per-unit developer proceeds. A refund’s negative units reverse the proceeds once. The portfolio includes every valid row once, including unattributed purchases. App figures match the Apple ID on direct sales and the parent SKU on purchases and subscriptions. For older links, Branches can learn the SKU from direct sales in the selected reports. Editing and saving the link records the catalog SKU for years with only purchases.
+With Apple Intelligence you can ask about a repository from its overview, or about all of them from the dashboard, and have an issue drafted for you to review. The [assistant](docs/assistant.md) runs on the device.
 
-Calendar dates follow the downloaded reports’ Pacific timezone. Branches requests closed years as yearly reports and builds the current year from completed months and individual days. It uses available shorter periods when a recent yearly or monthly report is delayed. A missing period leaves coverage incomplete. Totals stay in each proceeds currency. These are Sales and Trends estimates. [Apple’s report availability and retention](https://developer.apple.com/help/app-store-connect/reference/reporting/sales-and-trends-reports-availability/)

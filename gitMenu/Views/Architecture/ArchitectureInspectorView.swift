@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -132,3 +133,4 @@ struct ArchitectureInspectorView: View {
         }
     }
 }
+#endif

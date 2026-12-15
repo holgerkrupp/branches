@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import FoundationModels
 #if SWIFT_PACKAGE
@@ -80,3 +81,4 @@ nonisolated public struct AppleIntelligenceRefinementProvider: ArchitectureRefin
         return result
     }
 }
+#endif

@@ -24,6 +24,7 @@
             "automatic-gradient" : "extended-srgb:0.00000,0.75294,0.90980,1.00000"
           },
           "glass" : true,
+          "hidden" : true,
           "image-name" : "Octicons-git-branch.svg",
           "name" : "Octicons-git-branch"
         }
@@ -39,7 +40,17 @@
     },
     {
       "layers" : [
-
+        {
+          "image-name" : "Gemini_Generated_Image_ghuj86ghuj86ghuj.jpeg",
+          "name" : "Gemini_Generated_Image_ghuj86ghuj86ghuj",
+          "position" : {
+            "scale" : 1.4,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
+        }
       ],
       "shadow" : {
         "kind" : "neutral",

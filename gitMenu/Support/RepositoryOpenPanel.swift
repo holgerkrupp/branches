@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 @MainActor
@@ -48,3 +49,4 @@ enum RepositoryOpenPanel {
         return panel.runModal() == .OK ? panel.url : nil
     }
 }
+#endif

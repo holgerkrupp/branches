@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Draws a laid-out architecture: `Canvas` for relationships, views for components.
@@ -134,3 +135,4 @@ struct ArchitectureCanvas: View {
         return path
     }
 }
+#endif

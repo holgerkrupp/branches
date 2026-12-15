@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Menu entries for choosing the current state, a branch tip, a recent commit or any ref.
@@ -34,3 +35,4 @@ struct ArchitectureRevisionMenu: View {
         }
     }
 }
+#endif
