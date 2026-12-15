@@ -1,3 +1,4 @@
+#if os(macOS)
 import CoreGraphics
 import Foundation
 import Observation
@@ -132,3 +133,4 @@ final class ArchitectureModel {
         if let next = candidates.min(by: { $0.1 < $1.1 }) { selectedID = next.0 }
     }
 }
+#endif

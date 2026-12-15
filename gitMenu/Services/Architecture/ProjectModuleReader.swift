@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import SwiftParser
 import SwiftSyntax
@@ -147,3 +148,4 @@ nonisolated private final class TargetCallVisitor: SyntaxVisitor {
         return false
     }
 }
+#endif

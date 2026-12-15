@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 #if SWIFT_PACKAGE
 import GitMenuArchitecture
@@ -431,3 +432,4 @@ nonisolated public struct DeterministicRepositoryArchitectureService: Repository
     }
 }
 public typealias RepositoryArchitectureService = DeterministicRepositoryArchitectureService
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 struct PanelBackground: ViewModifier {
@@ -20,3 +21,4 @@ extension View {
         modifier(PanelBackground())
     }
 }
+#endif

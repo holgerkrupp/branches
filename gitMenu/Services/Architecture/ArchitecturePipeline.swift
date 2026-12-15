@@ -1,3 +1,4 @@
+#if os(macOS)
 import CoreGraphics
 import Foundation
 #if SWIFT_PACKAGE
@@ -129,3 +130,4 @@ nonisolated public struct ArchitecturePipeline: Sendable {
         }
     }
 }
+#endif

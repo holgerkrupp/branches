@@ -12,6 +12,7 @@ let package = Package(
     targets: [
         .target(name: "IntegrationModels", path: "gitMenu/Models/Integration"),
         .target(name: "GitMenuArchitecture", path: "gitMenu/Models/Architecture"),
+        .target(name: "LaunchRouting", path: "gitMenu/Models/Launch"),
         .target(
             name: "ArchitectureServices",
             dependencies: [
@@ -22,7 +23,23 @@ let package = Package(
             path: "gitMenu/Services/Architecture"
         ),
         .target(name: "ReleaseServices", dependencies: ["ArchitectureServices"], path: "gitMenu/Services/Release"),
-        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices", "IntegrationModels"], path: "Tests")
+        .target(name: "LibraryServices", dependencies: ["ReleaseServices"], path: "gitMenu/Services/Library"),
+        .target(name: "KeychainStorage", path: "gitMenu/Support",
+            exclude: ["AppIconLocator.swift", "AppPreferences.swift", "CloudLibrary.swift", "CommandKeyMonitor.swift", "PanelBackground.swift", "PersistedWindowSize.swift", "ReleaseTagPrompt.swift", "RemoteRepositoryPrompt.swift", "RepositoryOpenPanel.swift", "RepositoryWebLinks.swift", "TextInputPrompt.swift"], sources: ["KeychainStore.swift"]),
+        .target(name: "MCPServices", dependencies: ["ReleaseServices", "LibraryServices"], path: "gitMenu/Services/MCP"),
+        .target(name: "AssistantServices", dependencies: ["ReleaseServices"], path: "gitMenu/Services/Assistant"),
+        .target(
+            name: "ESASubscriptionsKit",
+            path: "Packages/ESASubscriptionsKit/Sources",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(
+            name: "ESASubscriptionsKitTests",
+            dependencies: ["ESASubscriptionsKit"],
+            path: "Packages/ESASubscriptionsKit/Tests",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(name: "GitMenuArchitectureTests", dependencies: ["GitMenuArchitecture", "ArchitectureServices", "ReleaseServices", "IntegrationModels", "LibraryServices", "MCPServices", "KeychainStorage", "AssistantServices", "LaunchRouting"], path: "Tests")
     ],
     swiftLanguageModes: [.v5]
 )

@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 struct CommitRowView: View {
@@ -130,3 +131,4 @@ struct CommitRowView: View {
         return GitLaneColor.main.color
     }
 }
+#endif
