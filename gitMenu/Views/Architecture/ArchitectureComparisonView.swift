@@ -1,3 +1,4 @@
+#if os(macOS)
 import Observation
 import SwiftUI
 
@@ -198,3 +199,4 @@ struct ArchitectureComparisonView: View {
         }
     }
 }
+#endif

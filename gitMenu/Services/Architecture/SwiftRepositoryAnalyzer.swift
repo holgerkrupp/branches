@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import SwiftParser
 import SwiftSyntax
@@ -185,3 +186,4 @@ nonisolated private final class EvidenceVisitor: SyntaxVisitor {
         return .visitChildren
     }
 }
+#endif

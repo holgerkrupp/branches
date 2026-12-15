@@ -1,39 +1,43 @@
+#if os(macOS)
 import SwiftUI
 
-/// Overview, History and Architecture of the selected repository.
+/// Overview, History, Architecture and Issues of the selected repository.
 struct RepositoryDetailView: View {
     @Bindable var store: GitMenuStore
     @Bindable var subscriptionManager: SubscriptionManager
     let repository: Repository
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Picker("View", selection: $store.detailMode) {
-                    ForEach(RepositoryDetailMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-
-                Spacer()
-
-                switch store.detailMode {
-                case .overview:
-                    EmptyView()
-                case .history:
-                    historyControls
-                case .architecture:
-                    architectureControls
-                }
+        if store.isLocked(repository) {
+            LockedView(
+                reason: .repositories,
+                chooseTitle: subscriptionManager.freeRepositoryKey == nil ? "Keep This Repository Free" : nil
+            ) {
+                subscriptionManager.claimRepository(repository.stableKey)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            Divider()
+            .padding(30)
+            .frame(maxWidth: 480, maxHeight: .infinity)
+        } else {
+            content
+        }
+    }
 
-            switch store.detailMode {
+    private var content: some View {
+        VStack(spacing: 0) {
+            switch mode {
+            case .plan:
+                PlanView(releases: store.releases, repository: repository, appID: store.releases.mapping(for: repository)?.appID)
+                    .id(repository.id)
+            case .reviews:
+                if let app = reviewedApp {
+                    ReviewsPage(releases: store.releases, app: app)
+                        .id(app.id)
+                }
+            case .issues:
+                if let remote {
+                    IssuesView(releases: store.releases, remote: remote)
+                        .id(remote.id)
+                }
             case .overview:
                 OverviewView(store: store, repository: repository)
                     .id(repository.id)
@@ -49,6 +53,63 @@ struct RepositoryDetailView: View {
                 architecture
             }
         }
+        .overlay(alignment: .top) {
+            if store.loadingIDs.contains(repository.id) {
+                ProgressView("Fetching history…")
+                    .controlSize(.small)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .glassEffect()
+                    .padding(.top, 8)
+            }
+        }
+        // In the window's toolbar, so the system keeps them clear of the content at every size.
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: Binding(get: { mode }, set: { store.detailMode = $0 })) {
+                    ForEach(RepositoryDetailMode.allCases.filter(isAvailable)) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                switch mode {
+                case .overview, .issues, .reviews, .plan:
+                    EmptyView()
+                case .history:
+                    historyControls
+                case .architecture:
+                    architectureControls
+                }
+            }
+        }
+    }
+
+    private var remote: RemoteRef? {
+        store.releases.remoteRef(repository)
+    }
+
+    /// The linked app, if its reviews can be read.
+    private var reviewedApp: AppStoreApp? {
+        let releases = store.releases
+        guard releases.hasAppStoreCredentials, let appID = releases.mapping(for: repository)?.appID,
+              !subscriptionManager.isAppLocked(appID, linked: releases.linkedApps) else { return nil }
+        return releases.apps.first { $0.id == appID }
+    }
+
+    /// Issues need a hosted repository, reviews an app.
+    private func isAvailable(_ mode: RepositoryDetailMode) -> Bool {
+        switch mode {
+        case .issues: return remote != nil
+        case .reviews: return reviewedApp != nil
+        case .overview, .history, .architecture, .plan: return true
+        }
+    }
+
+    private var mode: RepositoryDetailMode {
+        isAvailable(store.detailMode) ? store.detailMode : .overview
     }
 
     private var revision: ArchitectureRevision {
@@ -100,3 +161,4 @@ struct RepositoryDetailView: View {
         .help("Compare the shown revision with an earlier one")
     }
 }
+#endif
