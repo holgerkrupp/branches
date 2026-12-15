@@ -1059,7 +1059,7 @@ nonisolated private struct RestoredRepositories: Sendable {
 
 extension GitMenuStore {
     var integrationRepositories: [Repository] {
-        visibleRepositories
+        visibleRepositories.filter { !isLocked($0) }
     }
 
     func integrationRoute(for repository: Repository, kind: BranchesRoute.Kind) -> BranchesRoute? {
