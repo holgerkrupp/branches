@@ -30,6 +30,8 @@ struct OverviewView: View {
                 }
             }
 
+            WorkNextSection(releases: releases, repository: repository) { _, mode in store.detailMode = mode }
+
             Section("Portfolio") {
                 LabeledContent("Focus", value: releases.focus(for: repository).category.displayName)
                 Button("Edit Focus…", systemImage: "target") { isEditingFocus = true }

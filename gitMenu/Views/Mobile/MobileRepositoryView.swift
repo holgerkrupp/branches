@@ -67,6 +67,8 @@ struct MobileRepositoryView: View {
                 }
             }
 
+            WorkNextSection(releases: releases, repository: repository) { _, destination in mode = destination }
+
             if let mapping = releases.mapping(for: repository) {
                 AppStorePanelView(releases: releases, repository: repository, mapping: mapping) { isEditingMapping = true }
                 AppInsightsSections(releases: releases, appID: mapping.appID)
