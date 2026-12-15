@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 @MainActor
@@ -68,3 +69,4 @@ enum RemoteRepositoryPrompt {
         return value
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -7,27 +8,33 @@ struct OverviewView: View {
     let repository: Repository
 
     @State private var isEditingMapping = false
+    @State private var isEditingFocus = false
 
     private var releases: ReleaseStore { store.releases }
 
     var body: some View {
-        ScopedOverview(store: store, repositories: [repository], app: repository) { _ in
-            showingDetails = true
-        }
-        .sheet(isPresented: $showingDetails) {
-            details.frame(minWidth: 520, minHeight: 420)
-        }
-    }
-
-    @State private var showingDetails = false
-
-    private var details: some View {
-        Form {
-            if let mapping = releases.mapping(for: repository) {
-                AppStorePanelView(store: store, repository: repository, mapping: mapping) {
-                    isEditingMapping = true
+        SectionColumns {
+            if let assistant = releases.assistantRepository(repository) {
+                Section("Assistant") {
+                    AssistantButton(releases: releases, repositories: [assistant], id: assistant.key)
                 }
-                unshippedSection
+            }
+
+            if let mapping = releases.mapping(for: repository) {
+                AppStorePanelView(releases: releases, repository: repository, mapping: mapping, onEdit: {
+                    isEditingMapping = true
+                }, onShowReviews: { store.detailMode = .reviews })
+                AppInsightsSections(releases: releases, appID: mapping.appID)
+                UnshippedSections(releases: releases, repository: repository) { id, message, detail in
+                    commitRow(id: id, message: message, detail: detail)
+                }
+            }
+
+            WorkNextSection(releases: releases, repository: repository) { _, mode in store.detailMode = mode }
+
+            Section("Portfolio") {
+                LabeledContent("Focus", value: releases.focus(for: repository).category.displayName)
+                Button("Edit Focus…", systemImage: "target") { isEditingFocus = true }
             }
 
             Section("Git") {
@@ -62,48 +69,12 @@ struct OverviewView: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .sheet(isPresented: $isEditingMapping) {
-            AppStoreMappingSheet(store: store, repository: repository)
+            AppStoreMappingSheet(releases: releases, repository: repository)
         }
+        .sheet(isPresented: $isEditingFocus) { PortfolioFocusEditor(releases: releases, repository: repository) }
         .task(id: repository.id) {
             await releases.updateUnshipped([repository])
-        }
-    }
-
-    @ViewBuilder
-    private var unshippedSection: some View {
-        switch releases.unshippedState(for: repository) {
-        case let .commits(unshipped):
-            Section("Unshipped Commits (\(unshipped.count)) — \(unshipped.tag) to \(unshipped.branch)") {
-                if let web = repository.originWebURL, unshipped.count > 0 {
-                    Link("Compare on the Web", destination: RepositoryWebLinks.compare(from: unshipped.tag, to: unshipped.branch, base: web))
-                }
-                ForEach(unshipped.commits) { commit in
-                    commitRow(id: commit.id, message: commit.message, detail: "\(commit.author) · \(commit.date)")
-                }
-                if unshipped.count > unshipped.commits.count {
-                    Text("\(unshipped.count - unshipped.commits.count) older commits not shown").foregroundStyle(.secondary)
-                }
-                if unshipped.count == 0 {
-                    Text("Everything on \(unshipped.branch) has shipped.").foregroundStyle(.secondary)
-                }
-            }
-        case let .tagNotFound(tag):
-            Section("Unshipped Commits") {
-                Text("No tag “\(tag)” in this repository. Tag the released commit, fetch tags, or change the tag format.")
-                    .foregroundStyle(.secondary)
-            }
-        case let .branchNotFound(branch):
-            Section("Unshipped Commits") {
-                Text("Branch “\(branch)” was not found.").foregroundStyle(.secondary)
-            }
-        case .noLiveRelease:
-            Section("Unshipped Commits") {
-                Text("No version is live on the App Store yet.").foregroundStyle(.secondary)
-            }
-        case nil:
-            EmptyView()
         }
     }
 
@@ -117,6 +88,13 @@ struct OverviewView: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            if !repository.source.isRemote {
+                Button("Add Tag to This Commit", systemImage: "tag") { store.promptForTag(on: id) }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .touchTarget()
+                    .help("Add a release tag to this commit")
+            }
             if let web = repository.originWebURL {
                 Link(destination: RepositoryWebLinks.commit(id, base: web)) {
                     Image(systemName: "arrow.up.forward.square")
@@ -126,94 +104,4 @@ struct OverviewView: View {
         }
     }
 }
-
-/// Both scopes read the same release cache. A missing app mapping must never
-/// fall through to the vendor-wide proceeds calculation.
-struct ScopedOverview: View {
-    let store: GitMenuStore
-    let repositories: [Repository]
-    let app: Repository?
-    let open: (Repository) -> Void
-    @State private var showAll = false
-
-    private func attention(_ repository: Repository) -> String? {
-        if store.releases.errors[repository.stableKey] != nil {
-            return String(localized: "Release refresh failed")
-        }
-        if let version = store.releases.status(for: repository)?.current,
-           version.state.contains("REJECTED") || version.state == "INVALID_BINARY" {
-            return "\(version.versionString) · \(version.stateTitle)"
-        }
-        if let count = store.releases.unshippedState(for: repository)?.count, count > 0 {
-            return String(localized: "\(count) unshipped commits")
-        }
-        return nil
-    }
-
-    private func name(_ repository: Repository) -> String {
-        store.releases.mapping(for: repository)?.appName ?? repository.name
-    }
-
-    var body: some View {
-        let attentionRows = repositories.filter { attention($0) != nil }.sorted {
-            priority($0) < priority($1)
-        }
-        Form {
-            Section {
-                if let app {
-                    Label(name(app), systemImage: "app")
-                    if let mapping = store.releases.mapping(for: app) { Text(mapping.platform.title) }
-                } else {
-                    Label("Portfolio Overview", systemImage: "square.grid.2x2")
-                    Text("Visible repositories and linked apps").foregroundStyle(.secondary)
-                }
-            }
-            Section("Needs attention") {
-                ForEach(showAll ? attentionRows : Array(attentionRows.prefix(3))) { repository in
-                    Button { open(repository) } label: {
-                        LabeledContent(name(repository), value: attention(repository) ?? "")
-                    }
-                }
-                if attentionRows.count > 3 {
-                    Button(showAll ? "Show less" : "View all") { showAll.toggle() }
-                }
-                if attentionRows.isEmpty {
-                    Text("No attention items in available data.")
-                }
-            }
-            if let app {
-                if let mapping = store.releases.mapping(for: app) {
-                    ProceedsSection(releases: store.releases, mapping: mapping)
-                } else {
-                    Section("Annual proceeds") { Text("No App Store app linked.") }
-                }
-            } else {
-                ProceedsSection(releases: store.releases, mapping: nil)
-            }
-            Section("Status") {
-                ForEach(repositories) { repository in
-                    Button { open(repository) } label: {
-                        VStack(alignment: .leading) {
-                            Text(name(repository))
-                            if let current = store.releases.status(for: repository)?.current {
-                                Label("\(current.versionString) · \(current.stateTitle)", systemImage: current.symbolName)
-                            } else {
-                                Text("Release status unavailable")
-                            }
-                            if let fetched = store.releases.status(for: repository)?.fetchedAt {
-                                Text(fetched, style: .relative).font(.caption)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func priority(_ repository: Repository) -> Int {
-        if let state = store.releases.status(for: repository)?.current?.state,
-           state.contains("REJECTED") || state == "INVALID_BINARY" { return 0 }
-        return store.releases.errors[repository.stableKey] == nil ? 2 : 1
-    }
-}
+#endif

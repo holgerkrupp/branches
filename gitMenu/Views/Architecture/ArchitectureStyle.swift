@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 extension ArchitectureComponentKind {
@@ -40,3 +41,4 @@ extension ArchitectureComponentKind {
         }
     }
 }
+#endif

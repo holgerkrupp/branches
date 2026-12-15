@@ -1,3 +1,5 @@
+#if os(macOS)
+import AppKit
 import Observation
 import SwiftUI
 
@@ -5,20 +7,31 @@ import SwiftUI
 @Observable
 final class GitMenuStore {
     static let allBranchesName = "All Branches"
+    /// Earlier versions use another key, so a copy of them cannot overwrite this list.
+    static let repositoriesKey = "recentRepositoriesV2"
 
     var repositories: [Repository] {
-        didSet { releases.scheduleUnshippedUpdate(repositories) }
+        didSet {
+            releases.adopt(repositories)
+            releases.scheduleUnshippedUpdate(repositories)
+        }
     }
     let releases: ReleaseStore
     var selectedRepositoryID: Repository.ID?
     var selectedBranchName: String = "All Branches"
     var importErrorMessage: String?
     var persistedRepositoriesData: Data {
-        didSet { userDefaults.set(persistedRepositoriesData, forKey: "recentRepositories") }
+        didSet { userDefaults.set(persistedRepositoriesData, forKey: Self.repositoriesKey) }
     }
     var isImportingRepository = false
+    /// Hosted repositories that are listed while their history is still being fetched.
+    private(set) var loadingIDs: Set<Repository.ID> = []
+    @ObservationIgnored private var fetchQueue: [PendingFetch] = []
+    @ObservationIgnored private var activeFetches = 0
     var importProgressText = "Loading repository..."
     var detailMode: RepositoryDetailMode = .overview
+    /// The main window starts with everything at a glance.
+    var showsDashboard = true
     /// `nil` shows the architecture of the current state.
     var architectureRevision: ArchitectureRevision?
     var comparisonRevision: ArchitectureRevision?
@@ -28,6 +41,11 @@ final class GitMenuStore {
     private var backgroundRefreshTask: Task<Void, Never>?
     private let subscriptionManager: SubscriptionManager
     private var securityScopedPaths: Set<String> = []
+    /// Saved repositories that could not be opened. They stay saved.
+    private var unloaded: [UnloadedRepository] = []
+    /// The saved bookmark of each folder, in case a new one cannot be made.
+    private var bookmarks: [String: Data] = [:]
+    private var isRestoringUnloaded = false
     private var refreshSignatures: [Repository.ID: String] = [:]
     private var repositoryChangeMonitor: RepositoryChangeMonitor?
     private var repositoryChangeDebounceTask: Task<Void, Never>?
@@ -60,6 +78,30 @@ final class GitMenuStore {
         return visible.first(where: { $0.id == selectedRepositoryID }) ?? visible.first
     }
 
+    func linkedRepository(for appID: String) -> Repository? {
+        visibleRepositories.first { releases.mapping(for: $0)?.appID == appID }
+    }
+
+    /// Every saved repository has had its chance to load.
+    var hasLoadedAll: Bool { !isImportingRepository && unloaded.isEmpty }
+
+    /// Hosted repositories without a folder, which the free version limits to one.
+    var hostedKeys: [String] {
+        repositories.filter { $0.source.isRemote }.map(\.stableKey)
+    }
+
+    func isLocked(_ repository: Repository) -> Bool {
+        repository.source.isRemote && subscriptionManager.isRepositoryLocked(repository.stableKey, existing: hostedKeys)
+    }
+
+    /// Repositories whose App Store link the plan includes.
+    private var trackedRepositories: [Repository] {
+        visibleRepositories.filter { repository in
+            guard let appID = releases.mapping(for: repository)?.appID else { return true }
+            return !subscriptionManager.isAppLocked(appID, linked: releases.linkedApps)
+        }
+    }
+
     var selectedBranches: [GitBranch] {
         selectedRepository?.branches ?? []
     }
@@ -69,12 +111,14 @@ final class GitMenuStore {
     }
 
     func showArchitecture(at revision: ArchitectureRevision?) {
+        showsDashboard = false
         detailMode = .architecture
         architectureRevision = revision
         comparisonRevision = nil
     }
 
     func compareArchitecture(with revision: ArchitectureRevision) {
+        showsDashboard = false
         detailMode = .architecture
         architectureRevision = nil
         comparisonRevision = revision
@@ -104,13 +148,7 @@ final class GitMenuStore {
             return
         }
 
-        let canUseRemoteFeatures = subscriptionManager.canUseRemoteFeatures
-        if !canUseRemoteFeatures,
-           selectedRepository?.source.isRemote == true,
-           !subscriptionManager.requestAccess(to: .refresh) {
-            return
-        }
-
+        let lockedIDs = Set(repositories.filter { isLocked($0) }.map(\.id)).union(loadingIDs)
         let repositories = self.repositories
         let selectedRepositoryID = selectedRepository?.id
         let activeBranchSelection = self.activeBranchSelection
@@ -120,7 +158,7 @@ final class GitMenuStore {
             do {
                 let refreshedRepositories = try await Task.detached(priority: .userInitiated) {
                     try repositories.map { repository in
-                        if repository.source.isRemote, !canUseRemoteFeatures {
+                        if lockedIDs.contains(repository.id) {
                             return repository
                         }
 
@@ -149,10 +187,7 @@ final class GitMenuStore {
         }
 
         let repository = repositories[repositoryIndex]
-        if repository.source.isRemote,
-           !subscriptionManager.requestAccess(to: .refresh) {
-            return
-        }
+        guard !isLocked(repository), !loadingIDs.contains(repository.id) else { return }
         let selectedBranch = activeBranchSelection
         let service = self.service
         let progressText = repository.source.isRemote ? "Fetching remote history..." : "Refreshing history..."
@@ -195,6 +230,7 @@ final class GitMenuStore {
                 guard let self else { return }
                 _ = self.startAccessIfNeeded(for: repository.url)
                 self.insertAndSelect(repository)
+                self.linkApp(of: repository)
                 self.captureRefreshSignatures()
                 self.persistRepositories()
                 self.importErrorMessage = nil
@@ -208,32 +244,119 @@ final class GitMenuStore {
         }
     }
 
+    /// Lists the repository at once; its history arrives in the background.
     func addRemoteRepository(from remoteURL: String) {
-        guard !isImportingRepository else { return }
-        guard subscriptionManager.requestAccess(to: .browse) else { return }
+        let placeholder: Repository
+        do {
+            placeholder = try service.placeholderRepository(for: remoteURL)
+        } catch {
+            importErrorMessage = error.localizedDescription
+            return
+        }
+        if let existing = repositories.first(where: { $0.source.isRemote && $0.stableKey == placeholder.stableKey }) {
+            selectRepository(existing)
+            return
+        }
+        guard subscriptionManager.canAddRepository(placeholder.stableKey, existing: hostedKeys) else {
+            subscriptionManager.presentPaywall(.repositories) { [weak self] in self?.addRemoteRepository(from: remoteURL) }
+            return
+        }
+        // The free version stays with the first one, so ask before it is fixed.
+        let isFirst = !subscriptionManager.isUnlimited && subscriptionManager.freeRepositoryKey == nil
+        if isFirst, !Self.confirmsFreeRepository(remoteURL) { return }
 
-        let service = self.service
+        importErrorMessage = nil
+        loadingIDs.insert(placeholder.id)
+        insertAndSelect(placeholder)
+        persistRepositories()
+        fetchHistory(PendingFetch(repository: placeholder, isNew: true, claimsFreePlace: isFirst))
+    }
 
-        runBackgroundLoad(progressText: "Fetching remote history...") { [weak self] in
-            do {
-                let repository = try await Task.detached(priority: .userInitiated) {
-                    try service.openRemoteRepository(from: remoteURL, selectedBranch: nil)
-                }.value
+    // MARK: - App Store links
 
-                guard let self else { return }
-                self.insertAndSelect(repository)
-                self.captureRefreshSignatures()
-                self.persistRepositories()
-                self.importErrorMessage = nil
-            } catch {
-                self?.importErrorMessage = error.localizedDescription
+    private func allowsAutomaticLink(_ key: String, _ appID: String) -> Bool {
+        subscriptionManager.allowsAutomaticLink(key, appID: appID, linked: releases.linkedApps)
+    }
+
+    func linkAllApps() {
+        let repositories = visibleRepositories.filter { !isLocked($0) && !loadingIDs.contains($0.id) }
+        Task { await releases.linkAll(repositories, allows: allowsAutomaticLink) }
+    }
+
+    /// A repository just opened or cloned is matched without holding anything up.
+    private func linkApp(of repository: Repository) {
+        Task { await releases.linkApps([repository], allows: allowsAutomaticLink) }
+    }
+
+    // MARK: - Background fetching
+
+    private struct PendingFetch {
+        let repository: Repository
+        /// A new one is taken out of the list again when it cannot be fetched.
+        let isNew: Bool
+        var claimsFreePlace = false
+    }
+
+    private func fetchHistory(_ pending: PendingFetch) {
+        loadingIDs.insert(pending.repository.id)
+        fetchQueue.append(pending)
+        startFetches()
+    }
+
+    private func startFetches() {
+        while activeFetches < 3, !fetchQueue.isEmpty {
+            let pending = fetchQueue.removeFirst()
+            activeFetches += 1
+            Task {
+                await self.fetch(pending)
+                self.activeFetches -= 1
+                self.startFetches()
             }
         }
     }
 
+    private func fetch(_ pending: PendingFetch) async {
+        let placeholder = pending.repository
+        defer { loadingIDs.remove(placeholder.id) }
+        // It may have been removed while it was waiting.
+        guard repositories.contains(where: { $0.id == placeholder.id }),
+              let remoteURL = placeholder.source.remoteURL else { return }
+
+        let service = self.service
+        do {
+            let loaded = try await Task.detached(priority: .utility) {
+                try service.openRemoteRepository(from: remoteURL, selectedBranch: nil)
+                    .preservingIdentity(from: placeholder)
+            }.value
+            guard let index = repositories.firstIndex(where: { $0.id == placeholder.id }) else { return }
+            if pending.claimsFreePlace { subscriptionManager.claimRepository(loaded.stableKey) }
+            repositories[index] = loaded
+            releases.addToLibrary(loaded)
+            persistRepositories()
+            // Matching releases must not hold up the next download.
+            Task {
+                await releases.linkApps([loaded], allows: allowsAutomaticLink)
+                await releases.synchronize([loaded])
+            }
+        } catch {
+            guard repositories.contains(where: { $0.id == placeholder.id }) else { return }
+            if pending.isNew { removeRepository(placeholder) }
+            importErrorMessage = "\(placeholder.name): \(error.localizedDescription)"
+        }
+    }
+
+    private static func confirmsFreeRepository(_ remoteURL: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Use this as your free repository?"
+        alert.informativeText = "\(remoteURL)\n\nThe free version stays with the first hosted repository you add. Only Pro lets you use others."
+        alert.addButton(withTitle: "Add")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     func cloneRepository(from remoteURL: String, into parentURL: URL) {
         guard !isImportingRepository else { return }
-        guard subscriptionManager.requestAccess(to: .clone) else { return }
 
         let startedAccess = startAccessIfNeeded(for: parentURL)
         let service = self.service
@@ -247,6 +370,7 @@ final class GitMenuStore {
                 guard let self else { return }
                 _ = self.startAccessIfNeeded(for: repository.url)
                 self.insertAndSelect(repository)
+                self.linkApp(of: repository)
                 self.captureRefreshSignatures()
                 self.persistRepositories()
                 self.importErrorMessage = nil
@@ -266,6 +390,10 @@ final class GitMenuStore {
         }
 
         let removed = repositories.remove(at: index)
+        if !repositories.contains(where: { $0.stableKey == removed.stableKey }) {
+            releases.removeFromLibrary(removed.stableKey)
+        }
+        bookmarks[removed.url.standardizedFileURL.path] = nil
 
         if case .local = removed.source {
             stopAccess(for: removed.url)
@@ -295,7 +423,6 @@ final class GitMenuStore {
 
     func pullSelectedRepository() {
         guard let repository = selectedRepository else { return }
-        guard subscriptionManager.requestAccess(to: .pull) else { return }
         let branch = repository.currentBranchName ?? "current branch"
         performRepositoryMutation(progressText: "Pulling \(branch)...", repository: repository) { service, repository in
             try service.pull(repository)
@@ -304,7 +431,6 @@ final class GitMenuStore {
 
     func pushSelectedRepository() {
         guard let repository = selectedRepository else { return }
-        guard subscriptionManager.requestAccess(to: .push) else { return }
         let branch = repository.currentBranchName ?? "current branch"
         performRepositoryMutation(progressText: "Pushing \(branch)...", repository: repository) { service, repository in
             try service.push(repository)
@@ -313,7 +439,6 @@ final class GitMenuStore {
 
     func push(commitID: String, to branch: String) {
         guard let repository = selectedRepository else { return }
-        guard subscriptionManager.requestAccess(to: .pushCommit) else { return }
         performRepositoryMutation(
             progressText: "Pushing \(String(commitID.prefix(7))) to \(branch)...",
             repository: repository
@@ -350,6 +475,43 @@ final class GitMenuStore {
         }
     }
 
+    func tagNames(in repository: Repository) -> Set<String> {
+        service.tagNames(in: repository)
+    }
+
+    func deleteLocalRef(_ name: String, isTag: Bool, onRemote: Bool, in repository: Repository) async throws {
+        let service = self.service
+        let updated = try await Task.detached(priority: .userInitiated) {
+            let result = isTag
+                ? try service.deleteTag(named: name, onRemote: onRemote, in: repository)
+                : try service.deleteBranch(named: name, in: repository)
+            return result.preservingIdentity(from: repository)
+        }.value
+        guard let index = repositories.firstIndex(where: { $0.id == repository.id }) else { return }
+        repositories[index] = updated
+        validateSelectedBranch()
+        captureRefreshSignatures()
+    }
+
+    /// Asks for a tag name, offering the App Store submissions, and tags the commit.
+    func promptForTag(on commitID: String) {
+        guard let repository = selectedRepository, !repository.source.isRemote, !isImportingRepository else { return }
+        let mapping = releases.mapping(for: repository)
+        let suggestions = mapping.flatMap { releases.status(for: repository)?.tagSuggestions(for: $0) } ?? []
+
+        guard let request = ReleaseTagPrompt.request(
+            commit: commitID,
+            suggestions: suggestions,
+            existingTags: service.tagNames(in: repository),
+            canPush: repository.hasRemote
+        ) else { return }
+
+        let push = request.push
+        performRepositoryMutation(progressText: "Tagging \(commitID.prefix(7))...", repository: repository) { service, repository in
+            try service.createTag(named: request.name, at: commitID, push: push, in: repository)
+        }
+    }
+
     func pullRequestURL(for sourceBranch: String) -> URL? {
         guard let repository = selectedRepository else { return nil }
         return service.pullRequestURL(for: repository, sourceBranch: sourceBranch)
@@ -359,7 +521,27 @@ final class GitMenuStore {
         importErrorMessage = nil
     }
 
+    /// Folders or servers that could not be reached may be back.
+    private func restoreUnloaded() async {
+        guard !isRestoringUnloaded, !unloaded.isEmpty else { return }
+        isRestoringUnloaded = true
+        defer { isRestoringUnloaded = false }
+
+        let references = unloaded.compactMap(\.resolved)
+        let service = self.service
+        let restored = await Task.detached(priority: .utility) {
+            Self.loadPersistedRepositories(from: references, service: service)
+        }.value
+
+        for repository in restored.repositories where !repositories.contains(where: { $0.pathKey == repository.pathKey }) {
+            repositories.append(repository)
+        }
+        unloaded.removeAll { item in repositories.contains { item.matches($0) } }
+        for repository in restored.uncached { fetchHistory(PendingFetch(repository: repository, isNew: false)) }
+    }
+
     func repositoryViewDidAppear() {
+        Task { await restoreUnloaded() }
         repositoryViewVisibilityCount += 1
         guard repositoryViewVisibilityCount == 1 else { return }
 
@@ -395,23 +577,25 @@ final class GitMenuStore {
         }
     }
 
-    /// Fetches remotes, GitHub metadata and App Store status without blocking the UI.
+    /// Fetches remotes, account metadata and App Store status without blocking the UI.
     func refreshInBackground() async {
         let service = self.service
-        if subscriptionManager.canUseRemoteFeatures {
-            for repository in visibleRepositories where repository.source.isRemote {
-                let refreshed = try? await Task.detached(priority: .utility) {
-                    try service.refreshRepository(repository, selectedBranch: nil).preservingIdentity(from: repository)
-                }.value
-                guard let refreshed, !Task.isCancelled,
-                      repository.id != selectedRepositoryID || selectedBranchName == Self.allBranchesName,
-                      let index = repositories.firstIndex(where: { $0.id == repository.id }) else { continue }
-                repositories[index] = refreshed
-            }
+        await restoreUnloaded()
+        for repository in visibleRepositories
+            where repository.source.isRemote && !isLocked(repository) && !loadingIDs.contains(repository.id) {
+            let refreshed = try? await Task.detached(priority: .utility) {
+                try service.refreshRepository(repository, selectedBranch: nil).preservingIdentity(from: repository)
+            }.value
+            guard let refreshed, !Task.isCancelled,
+                  repository.id != selectedRepositoryID || selectedBranchName == Self.allBranchesName,
+                  let index = repositories.firstIndex(where: { $0.id == repository.id }) else { continue }
+            repositories[index] = refreshed
         }
-        await releases.refreshGitHub(repositories)
-        await releases.synchronize(visibleRepositories)
-        await releases.updateUnshipped(visibleRepositories)
+        await releases.refreshHosts(repositories)
+        // Only once the Apps list has been opened.
+        if !releases.apps.isEmpty || releases.lacksIcons(visibleRepositories) { try? await releases.loadApps() }
+        await releases.synchronize(trackedRepositories)
+        await releases.updateUnshipped(trackedRepositories)
     }
 
     @discardableResult
@@ -443,14 +627,16 @@ final class GitMenuStore {
     }
 
     private func persistRepositories() {
+        unloaded.removeAll { item in repositories.contains { item.matches($0) } }
         let references = repositories.compactMap { repository -> PersistedRepositoryReference? in
             switch repository.source {
             case .local:
-                guard let bookmarkData = try? repository.url.bookmarkData(
+                let path = repository.url.standardizedFileURL.path
+                guard let bookmarkData = (try? repository.url.bookmarkData(
                     options: [.withSecurityScope],
                     includingResourceValuesForKeys: nil,
                     relativeTo: nil
-                ) else {
+                )) ?? bookmarks[path] else {
                     return nil
                 }
 
@@ -458,7 +644,7 @@ final class GitMenuStore {
             case let .remote(remoteURL):
                 return .remote(remoteURL: remoteURL)
             }
-        }
+        } + unloaded.map(\.reference)
 
         persistedRepositoriesData = (try? JSONEncoder().encode(references)) ?? Data()
     }
@@ -470,10 +656,7 @@ final class GitMenuStore {
         }
 
         let repository = repositories[repositoryIndex]
-        if repository.source.isRemote,
-           !subscriptionManager.requestAccess(to: .refresh) {
-            return
-        }
+        guard !isLocked(repository), !loadingIDs.contains(repository.id) else { return }
 
         let selectedBranch = activeBranchSelection
         let service = self.service
@@ -550,6 +733,7 @@ final class GitMenuStore {
             repositories.insert(repository, at: 0)
         }
 
+        releases.addToLibrary(repository)
         releases.setHidden(false, for: repository)
         selectedRepositoryID = repository.id
         selectedBranchName = Self.allBranchesName
@@ -709,24 +893,25 @@ final class GitMenuStore {
         importProgressText = "Loading repositories..."
 
         let service = self.service
-        let resolvedReferences = resolvePersistedReferences(from: persistedRepositoriesData)
-        let includeRemoteRepositories = subscriptionManager.canUseRemoteFeatures
+        let resolved = resolvePersistedReferences(from: persistedRepositoriesData)
+        let resolvedReferences = resolved.compactMap(\.resolved)
 
         Task { [weak self] in
-            let restoredRepositories = await Task.detached(priority: .userInitiated) {
+            let restored = await Task.detached(priority: .userInitiated) {
                 Self.loadPersistedRepositories(
                     from: resolvedReferences,
-                    service: service,
-                    includeRemoteRepositories: includeRemoteRepositories
+                    service: service
                 )
             }.value
 
             guard let self else { return }
 
-            self.repositories = restoredRepositories.isEmpty ? service.loadRepositories() : restoredRepositories
+            self.repositories = restored.repositories.isEmpty ? service.loadRepositories() : restored.repositories
+            self.unloaded = resolved.filter { item in !self.repositories.contains { item.matches($0) } }
             self.selectedRepositoryID = self.repositories.first?.id
             self.captureRefreshSignatures()
             self.isImportingRepository = false
+            for repository in restored.uncached { self.fetchHistory(PendingFetch(repository: repository, isNew: false)) }
             self.startBackgroundRefresh()
 
             if self.isRepositoryViewVisible {
@@ -736,7 +921,8 @@ final class GitMenuStore {
         }
     }
 
-    private func resolvePersistedReferences(from persistedRepositoriesData: Data) -> [ResolvedPersistedReference] {
+    /// Every saved reference, including those whose folder cannot be found right now.
+    private func resolvePersistedReferences(from persistedRepositoriesData: Data) -> [UnloadedRepository] {
         let references: [PersistedRepositoryReference]
 
         if let decodedReferences = try? JSONDecoder().decode([PersistedRepositoryReference].self, from: persistedRepositoriesData) {
@@ -747,9 +933,7 @@ final class GitMenuStore {
             return []
         }
 
-        var resolvedReferences: [ResolvedPersistedReference] = []
-
-        for reference in references {
+        return references.map { reference in
             switch reference {
             case let .local(bookmarkData):
                 var isStale = false
@@ -760,25 +944,24 @@ final class GitMenuStore {
                     relativeTo: nil,
                     bookmarkDataIsStale: &isStale
                 ) else {
-                    continue
+                    return UnloadedRepository(reference: reference, resolved: nil)
                 }
 
                 _ = startAccessIfNeeded(for: url)
-                resolvedReferences.append(.local(url))
+                bookmarks[url.standardizedFileURL.path] = bookmarkData
+                return UnloadedRepository(reference: reference, resolved: .local(url))
             case let .remote(remoteURL):
-                resolvedReferences.append(.remote(remoteURL))
+                return UnloadedRepository(reference: reference, resolved: .remote(remoteURL))
             }
         }
-
-        return resolvedReferences
     }
 
     nonisolated private static func loadPersistedRepositories(
         from references: [ResolvedPersistedReference],
-        service: GitServiceProtocol,
-        includeRemoteRepositories: Bool
-    ) -> [Repository] {
+        service: GitServiceProtocol
+    ) -> RestoredRepositories {
         var restoredRepositories: [Repository] = []
+        var uncached: [Repository] = []
 
         for reference in references {
             switch reference {
@@ -787,19 +970,17 @@ final class GitMenuStore {
                     restoredRepositories.append(repository)
                 }
             case let .remote(remoteURL):
-                guard includeRemoteRepositories else {
-                    continue
-                }
-
                 // The cached copy opens instantly; the background refresh fetches afterwards.
-                if let repository = (try? service.openCachedRemoteRepository(from: remoteURL))
-                    ?? (try? service.openRemoteRepository(from: remoteURL, selectedBranch: nil)) {
+                if let repository = try? service.openCachedRemoteRepository(from: remoteURL) {
                     restoredRepositories.append(repository)
+                } else if let placeholder = try? service.placeholderRepository(for: remoteURL) {
+                    restoredRepositories.append(placeholder)
+                    uncached.append(placeholder)
                 }
             }
         }
 
-        return restoredRepositories
+        return RestoredRepositories(repositories: restoredRepositories, uncached: uncached)
     }
 
 }
@@ -853,3 +1034,55 @@ private enum ResolvedPersistedReference: Sendable {
     case local(URL)
     case remote(String)
 }
+
+/// A saved reference and, if its bookmark still resolves, what it points to.
+private struct UnloadedRepository {
+    let reference: PersistedRepositoryReference
+    let resolved: ResolvedPersistedReference?
+
+    func matches(_ repository: Repository) -> Bool {
+        switch (resolved, repository.source) {
+        case let (.local(url), .local):
+            return url.standardizedFileURL.path == repository.url.standardizedFileURL.path
+        case let (.remote(remoteURL), .remote(loadedURL)):
+            return remoteURL == loadedURL
+        default:
+            return false
+        }
+    }
+}
+
+nonisolated private struct RestoredRepositories: Sendable {
+    let repositories: [Repository]
+    let uncached: [Repository]
+}
+
+extension GitMenuStore {
+    var integrationRepositories: [Repository] {
+        visibleRepositories.filter { !isLocked($0) }
+    }
+
+    func integrationRoute(for repository: Repository, kind: BranchesRoute.Kind) -> BranchesRoute? {
+        switch kind {
+        case .repository: return BranchesRoute(kind: kind, stableKey: repository.stableKey)
+        case .app:
+            guard let mapping = releases.mapping(for: repository) else { return nil }
+            return BranchesRoute(kind: kind, stableKey: mapping.appID)
+        case .plan, .issue: return nil
+        }
+    }
+
+    func resolve(_ route: BranchesRoute) -> Repository? {
+        integrationRepositories.first { integrationRoute(for: $0, kind: route.kind) == route }
+    }
+
+    func openIntegrationURL(_ url: URL) {
+        guard let route = BranchesRoute(url: url), let repository = resolve(route) else {
+            importErrorMessage = String(localized: "This item is unavailable.")
+            return
+        }
+        selectRepository(repository)
+        detailMode = .overview
+    }
+}
+#endif

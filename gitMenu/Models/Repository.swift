@@ -76,8 +76,13 @@ struct Repository: Identifiable, Hashable {
         self.updatedText = updatedText
     }
 
-    /// Identifies the repository across launches (`id` is new every time).
+    /// Identifies the repository across launches and Macs (`id` is new every time).
     nonisolated var stableKey: String {
+        RepositoryKey.make(webURL: originWebURL) ?? pathKey
+    }
+
+    /// Used for repositories without a remote, and by earlier versions for all of them.
+    nonisolated var pathKey: String {
         switch source {
         case .local: return "local:" + url.standardizedFileURL.path
         case let .remote(remoteURL): return "remote:" + remoteURL

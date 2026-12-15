@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 struct GitGraphCanvas: View {
@@ -373,3 +374,4 @@ private struct GraphLine {
         return offsets
     }
 }
+#endif
