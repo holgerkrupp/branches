@@ -1,3 +1,4 @@
+#if os(macOS)
 import CryptoKit
 import Foundation
 #if SWIFT_PACKAGE
@@ -303,3 +304,4 @@ nonisolated public struct RepositorySnapshotService: Sendable {
         return (try? handle.read(upToCount: 8_000))?.contains(0) ?? false
     }
 }
+#endif

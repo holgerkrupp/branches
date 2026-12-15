@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -244,3 +245,4 @@ struct ArchitectureView: View {
         return panel.runModal() == .OK ? panel.url : nil
     }
 }
+#endif

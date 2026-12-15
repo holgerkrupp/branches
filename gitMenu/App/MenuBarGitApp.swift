@@ -1,33 +1,54 @@
+#if os(macOS)
+import AppKit
+import AppIntents
 import SwiftUI
 
 @main
 struct MenuBarGitApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: MacAppDelegate
+    /// Read once: changing the startup choice applies to the next launch.
+    private let opensMainWindow: Bool
+    private let opensWelcomeWindow: Bool
     @State private var store: GitMenuStore
-    @State private var credentialsStore: HostCredentialsStore
     @State private var subscriptionManager: SubscriptionManager
+    @State private var agents: MCPController
 
     init() {
-        let persistedData = UserDefaults.standard.data(forKey: "recentRepositories")
+        // Before anything else writes preferences.
+        let launch = MacLaunch()
+        let stored = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")
+        launch.prepare(storedKeys: Set((stored ?? [:]).keys))
+        opensMainWindow = launch.opensAtLaunch(.main)
+        opensWelcomeWindow = launch.opensAtLaunch(.welcome)
+
+        let persistedData = UserDefaults.standard.data(forKey: GitMenuStore.repositoriesKey)
+            ?? UserDefaults.standard.data(forKey: "recentRepositories")
             ?? UserDefaults.standard.data(forKey: "recentRepositoryBookmarks")
             ?? Data()
-        let credentialsData = UserDefaults.standard.data(forKey: "gitHostAccounts") ?? Data()
         let subscriptionManager = SubscriptionManager()
-        // Moves any token of an earlier version to the Keychain before the first refresh.
-        _credentialsStore = State(
-            initialValue: HostCredentialsStore(persistedData: credentialsData)
+        let releases = ReleaseStore(library: CloudLibrary.open())
+        // Tokens saved by earlier versions, before the first refresh.
+        let accountsKey = "gitHostAccounts"
+        if let accounts = UserDefaults.standard.data(forKey: accountsKey), releases.importLegacyAccounts(accounts) {
+            UserDefaults.standard.removeObject(forKey: accountsKey)
+        }
+        let store = GitMenuStore(
+            service: GitService.mock,
+            subscriptionManager: subscriptionManager,
+            persistedRepositoriesData: persistedData,
+            releases: releases
         )
-        _store = State(
-            initialValue: GitMenuStore(
-                service: GitService.mock,
-                subscriptionManager: subscriptionManager,
-                persistedRepositoriesData: persistedData
-            )
-        )
+        let agents = MCPController(store: store, subscriptionManager: subscriptionManager)
+        _store = State(initialValue: store)
+        AppDependencyManager.shared.add(dependency: store)
         _subscriptionManager = State(initialValue: subscriptionManager)
+        _agents = State(initialValue: agents)
+        // Does nothing unless the user turned it on; no window has to be open.
+        Task { agents.start() }
     }
 
     var body: some Scene {
-        MenuBarExtra("gitMenu", image: "git-branch.symbols") {
+        MenuBarExtra {
             GitPopoverView(store: store, subscriptionManager: subscriptionManager)
                 .persistedWindowSize(
                     widthKey: "menuPanelWidth",
@@ -39,11 +60,13 @@ struct MenuBarGitApp: App {
                 .task {
                     subscriptionManager.start()
                 }
+        } label: {
+            MenuBarIcon(delegate: appDelegate)
         }
         .menuBarExtraStyle(.window)
         .windowResizability(.contentMinSize)
 
-        Window("gitMenu", id: "main") {
+        Window("gitMenu", id: MacWindowID.main.rawValue) {
             MainWindowView(store: store, subscriptionManager: subscriptionManager)
                 .persistedWindowSize(
                     widthKey: "mainWindowWidth",
@@ -58,95 +81,65 @@ struct MenuBarGitApp: App {
                 }
         }
         .windowResizability(.contentMinSize)
-        .defaultLaunchBehavior(.suppressed)
-        .commands {
-            SidebarCommands()
-            BranchesCommands()
+        .defaultLaunchBehavior(opensMainWindow ? .presented : .suppressed)
+        // The startup choice alone decides, not the windows left open at quit.
+        .restorationBehavior(.disabled)
+
+        Window("Welcome to Branches", id: MacWindowID.welcome.rawValue) {
+            WelcomeWindowView(store: store, subscriptionManager: subscriptionManager)
+                .managesActivationPolicy()
+                .task {
+                    subscriptionManager.start()
+                }
         }
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 680, height: 640)
+        .defaultLaunchBehavior(opensWelcomeWindow ? .presented : .suppressed)
+        .restorationBehavior(.disabled)
 
         Settings {
             SettingsView(
                 store: store,
-                credentialsStore: credentialsStore,
-                subscriptionManager: subscriptionManager
+                subscriptionManager: subscriptionManager,
+                agents: agents
             )
             .managesActivationPolicy()
         }
-    }
-}
-
-struct BranchesWindowActions {
-    let openLocal: () -> Void
-    let clone: () -> Void
-    let importing: Bool
-    let portfolio: () -> Void
-    let search: () -> Void
-    let refresh: () -> Void
-    let overview: (() -> Void)?
-    let history: (() -> Void)?
-    let repository: Repository?
-}
-
-private struct BranchesWindowKey: FocusedValueKey {
-    typealias Value = BranchesWindowActions
-}
-
-extension FocusedValues {
-    var branchesWindow: BranchesWindowActions? {
-        get { self[BranchesWindowKey.self] }
-        set { self[BranchesWindowKey.self] = newValue }
-    }
-}
-
-struct BranchesCommands: Commands {
-    @Environment(\.openWindow) private var openWindow
-    @FocusedValue(\.branchesWindow) private var actions
-
-    private var webURL: URL? {
-        guard let url = actions?.repository?.originWebURL,
-              url.scheme == "https", url.host != nil,
-              url.user == nil, url.password == nil, url.query == nil else { return nil }
-        return url
-    }
-
-    var body: some Commands {
-        CommandGroup(after: .newItem) {
-            Button("Show Branches Window") {
-                openWindow(id: "main")
-                NSApp.activate(ignoringOtherApps: true)
+        .commands {
+            CommandGroup(after: .windowArrangement) {
+                Button("Open Branches Window") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.windows.first { $0.identifier?.rawValue == MacWindowID.main.rawValue }?.makeKeyAndOrderFront(nil)
+                }
+                Button("Refresh") {
+                    Task {
+                        await CachingTransport.$asksServer.withValue(true) {
+                            await store.refreshInBackground()
+                        }
+                    }
+                }
             }
-            Divider()
-            Button("Open Local Repository…") { actions?.openLocal() }
-                .keyboardShortcut("o")
-                .disabled(actions?.importing != false)
-            Button("Clone Repository…") { actions?.clone() }
-                .disabled(actions?.importing != false)
-        }
-        CommandGroup(after: .sidebar) {
-            Button("Show Portfolio Overview") { actions?.portfolio() }.disabled(actions == nil)
-            Button("Show App Overview") { actions?.overview?() }.disabled(actions?.overview == nil)
-            Button("Find Repository") { actions?.search() }.keyboardShortcut("f").disabled(actions == nil)
-            Button("Refresh") { actions?.refresh() }.keyboardShortcut("r").disabled(actions == nil)
-        }
-        CommandMenu("Repository") {
-            Button("Show in Finder") {
-                if let repository = actions?.repository, !repository.source.isRemote {
-                    NSWorkspace.shared.activateFileViewerSelecting([repository.url])
+            CommandMenu("View") {
+                Button("Show Portfolio Overview") { store.showsDashboard = true }
+                    .keyboardShortcut("1", modifiers: [.command])
+                Button("Toggle Sidebar") { NSApp.keyWindow?.firstResponder?.tryToPerform(#selector(NSSplitViewController.toggleSidebar(_:)), with: nil) }
+                    .keyboardShortcut("s", modifiers: [.command, .control])
+            }
+            CommandMenu("Repository") {
+                Button("Show in Finder") {
+                    if let repository = store.selectedRepository, !repository.source.isRemote {
+                        NSWorkspace.shared.activateFileViewerSelecting([repository.url])
+                    }
                 }
-            }.disabled(actions?.repository?.source.isRemote != false)
-            Button("Copy Repository URL") {
-                if let webURL {
+                .disabled(store.selectedRepository?.source.isRemote != false)
+                Button("Copy Repository URL") {
+                    guard let url = store.selectedRepository?.originWebURL else { return }
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(webURL.absoluteString, forType: .string)
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
                 }
-            }.disabled(webURL == nil)
-            Button("Open Repository on the Web") {
-                if let webURL { NSWorkspace.shared.open(webURL) }
-            }.disabled(webURL == nil)
-            Button("Show Commit History") { actions?.history?() }.disabled(actions?.history == nil)
-        }
-        CommandGroup(after: .help) {
-            Link("Branches Help", destination: URL(string: "https://github.com/holgerkrupp/branches/blob/main/README.md")!)
+                .disabled(store.selectedRepository?.originWebURL == nil)
+            }
         }
     }
 }
+#endif

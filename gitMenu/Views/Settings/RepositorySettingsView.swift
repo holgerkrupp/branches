@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Visibility and App Store links of every known repository.
@@ -15,63 +16,61 @@ struct RepositorySettingsView: View {
     }
 
     /// Account repositories that have not been added yet.
-    private var otherRepositories: [GitHubRepository] {
-        let added = Set(store.repositories.compactMap { GitHubClient.fullName(of: $0.originWebURL)?.lowercased() })
-        return releases.accountRepositories.filter { !added.contains($0.id) && matches($0.fullName) }
+    private var otherRepositories: [RemoteRepository] {
+        let added = Set(store.repositories.compactMap { releases.remoteRef($0)?.id })
+        return releases.accountRepositories.filter { !added.contains($0.id) && matches($0.path) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                TextField("Search repositories", text: $search)
-                    .textFieldStyle(.roundedBorder)
-                Toggle("Hide Forks", isOn: Binding(get: { releases.hidesForks }, set: { releases.hidesForks = $0 }))
-                Toggle("Hide Archived", isOn: Binding(get: { releases.hidesArchived }, set: { releases.hidesArchived = $0 }))
-                Button("Refresh") {
-                    Task { await releases.refreshGitHub(store.repositories) }
+        Section {
+            TextField("Search", text: $search, prompt: Text("Repository name"))
+            Toggle("Hide Forks", isOn: Binding(get: { releases.hidesForks }, set: { releases.hidesForks = $0 }))
+            Toggle("Hide Archived", isOn: Binding(get: { releases.hidesArchived }, set: { releases.hidesArchived = $0 }))
+            Button("Refresh from Accounts", systemImage: "arrow.clockwise") {
+                Task {
+                    await CachingTransport.$asksServer.withValue(true) { await releases.refreshHosts(store.repositories) }
                 }
             }
-            if releases.githubLogin == nil {
-                Text("Sign in to GitHub under Accounts to detect forks and archived repositories.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            .disabled(releases.signedInHosts.isEmpty)
+        } footer: {
+            if releases.signedInHosts.isEmpty {
+                Text("Sign in under Git Accounts to detect forks and archived repositories.")
             }
+        }
+        .sheet(item: $mapped) { repository in
+            AppStoreMappingSheet(releases: store.releases, repository: repository)
+        }
 
-            List {
-                Section("Added") {
-                    ForEach(store.repositories.filter { matches($0.name) || matches($0.path) }) { repository in
-                        row(repository)
-                    }
-                }
-                if !otherRepositories.isEmpty {
-                    Section("On GitHub") {
-                        ForEach(otherRepositories) { remote in
-                            HStack {
-                                Text(remote.fullName)
-                                tags(remote)
-                                Spacer()
-                                Button("Add") { store.addRemoteRepository(from: remote.cloneURL) }
-                                    .disabled(!subscriptionManager.canUseRemoteFeatures || store.isImportingRepository)
-                                    .help(subscriptionManager.canUseRemoteFeatures
-                                          ? "Browse this repository"
-                                          : "Remote browsing needs Remote Git Pro (see Accounts)")
-                            }
-                        }
-                    }
-                }
+        Section("Added") {
+            ForEach(store.repositories.filter { matches($0.name) || matches($0.path) }) { repository in
+                row(repository)
             }
             if let error = store.importErrorMessage {
                 Text(error).font(.callout).foregroundStyle(.red)
             }
         }
-        .padding(16)
-        .sheet(item: $mapped) { repository in
-            AppStoreMappingSheet(store: store, repository: repository)
+
+        if !otherRepositories.isEmpty {
+            Section("On Your Accounts") {
+                ForEach(otherRepositories) { remote in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(remote.path)
+                            Text(remote.host).font(.caption).foregroundStyle(.secondary)
+                        }
+                        tags(remote)
+                        Spacer()
+                        Button("Add", systemImage: "plus") { store.addRemoteRepository(from: remote.cloneURL) }
+                            .buttonStyle(.bordered)
+                            .help("Browse this repository")
+                    }
+                }
+            }
         }
     }
 
     @ViewBuilder
-    private func tags(_ metadata: GitHubRepository) -> some View {
+    private func tags(_ metadata: RemoteRepository) -> some View {
         if metadata.isFork {
             Text("Fork").font(.caption).foregroundStyle(.secondary)
         }
@@ -105,3 +104,4 @@ struct RepositorySettingsView: View {
         }
     }
 }
+#endif

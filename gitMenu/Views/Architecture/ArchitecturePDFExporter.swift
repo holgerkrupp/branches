@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// Vector PDF rendering, independent of the on-screen appearance.
@@ -72,3 +73,4 @@ final class ArchitecturePDFView: NSView {
         ])
     }
 }
+#endif

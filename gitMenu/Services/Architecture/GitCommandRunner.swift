@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 nonisolated public struct GitCommandError: LocalizedError, Equatable, Sendable {
@@ -109,3 +110,4 @@ nonisolated private final class ProcessBox: @unchecked Sendable {
 nonisolated private final class DataBox: @unchecked Sendable {
     var value = Data()
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -8,6 +9,8 @@ struct GitGraphView: View {
     let commits: [GitCommit]
     let workingTreeStatus: WorkingTreeStatus?
     @Environment(\.openWindow) private var openWindow
+    @State private var newRef: NewRef?
+    @State private var showsRefs = false
     private let graphWidth: CGFloat = 118
     private let rowHeight: CGFloat = 48
 
@@ -51,6 +54,25 @@ struct GitGraphView: View {
             .padding(.bottom, 16)
         }
         .scrollIndicators(.visible)
+        .sheet(item: $newRef) { request in
+            if let remote = writableRemote {
+                NewRefSheet(
+                    commit: request.commit,
+                    isTag: request.isTag,
+                    suggestions: request.isTag ? store.releases.tagSuggestions(for: repository) : []
+                ) { name in
+                    try await store.releases.createRef(remote, name: name, commit: request.commit, isTag: request.isTag)
+                    store.refreshSelectedRepository()
+                }
+            }
+        }
+        .sheet(isPresented: $showsRefs) { refsSheet }
+    }
+
+    private struct NewRef: Identifiable {
+        let commit: String
+        let isTag: Bool
+        var id: String { "\(isTag)-\(commit)" }
     }
 
     private var workingTreeActionMenu: some View {
@@ -139,8 +161,30 @@ struct GitGraphView: View {
                     store.createBranch(named: branchName, from: commit.id)
                 }
 
+                Button("Add Tag...", systemImage: "tag") {
+                    store.promptForTag(on: commit.id)
+                }
+
                 Button("Cherry-Pick Commit", systemImage: "square.stack.3d.up") {
                     store.cherryPick(commitID: commit.id)
+                }
+
+                Button("Delete Tags or Branches...", systemImage: "trash") {
+                    showsRefs = true
+                }
+            } else if let remote = writableRemote {
+                Divider()
+
+                Button("Add Tag...", systemImage: "tag") {
+                    newRef = NewRef(commit: commit.id, isTag: true)
+                }
+
+                Button("Create Branch from Commit...", systemImage: "arrow.triangle.branch") {
+                    newRef = NewRef(commit: commit.id, isTag: false)
+                }
+
+                Button("Delete Tags or Branches on \(remote.host.title)...", systemImage: "trash") {
+                    showsRefs = true
                 }
             }
 
@@ -169,6 +213,33 @@ struct GitGraphView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// A browsed repository changes on its server.
+    private var writableRemote: RemoteRef? {
+        guard repository.source.isRemote, let remote = store.releases.remoteRef(repository),
+              store.releases.canWrite(to: remote.host) else { return nil }
+        return remote
+    }
+
+    @ViewBuilder
+    private var refsSheet: some View {
+        if let remote = writableRemote {
+            store.releases.refsSheet(for: remote, defaultBranch: repository.defaultBranchName) {
+                store.refreshSelectedRepository()
+            }
+        } else {
+            RefsSheet {
+                RefsSheet.Refs(
+                    branches: (store.selectedRepository?.branches ?? repository.branches).map(\.name),
+                    tags: store.tagNames(in: repository).sorted(),
+                    protected: Set([repository.currentBranchName, repository.defaultBranchName].compactMap { $0 })
+                )
+            } delete: { name, isTag, onRemote in
+                try await store.deleteLocalRef(name, isTag: isTag, onRemote: onRemote, in: repository)
+            }
+            .offeringRemoteDeletion(repository.hasRemote)
         }
     }
 
@@ -209,13 +280,7 @@ struct GitGraphView: View {
     }
 
     private func pushCommit(_ commitID: String, to branch: String) {
-        guard subscriptionManager.requestAccess(
-            to: .pushCommit,
-            onUnlock: { pushCommit(commitID, to: branch) }
-        ) else {
-            return
-        }
-
         store.push(commitID: commitID, to: branch)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import AppKit
 import ServiceManagement
@@ -14,12 +15,8 @@ struct GitPopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            RepositoryListView(
-                repositories: store.visibleRepositories,
-                selectedRepositoryID: store.selectedRepository?.id,
-                isImportingRepository: store.isImportingRepository,
-                onSelect: store.selectRepository,
-                onRemove: store.removeRepository,
+            RepositoryPickerBar(
+                store: store,
                 onOpenRepository: openRepository,
                 onBrowseRemoteRepository: openRemoteRepository,
                 onCloneRepository: cloneRepository
@@ -28,9 +25,23 @@ struct GitPopoverView: View {
             Divider()
                 .overlay(Color.white.opacity(0.06))
 
-            if let repository = store.selectedRepository {
+            if let repository = store.selectedRepository, store.isLocked(repository) {
+                LockedView(
+                    reason: .repositories,
+                    chooseTitle: subscriptionManager.freeRepositoryKey == nil ? "Keep This Repository Free" : nil
+                ) {
+                    subscriptionManager.claimRepository(repository.stableKey)
+                }
+                .padding(20)
+                .frame(maxHeight: .infinity, alignment: .top)
+            } else if let repository = store.selectedRepository {
                 VStack(spacing: 0) {
                     toolbar(for: repository)
+                    if store.loadingIDs.contains(repository.id) {
+                        ProgressView("Fetching history…")
+                            .controlSize(.small)
+                            .padding(8)
+                    }
                     GitGraphView(
                         repository: repository,
                         store: store,
@@ -65,11 +76,9 @@ struct GitPopoverView: View {
                     Button(action: openRepository) {
                         Label("Open Repository…", systemImage: "folder.badge.plus")
                             .font(.system(size: 13.5, weight: .semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -112,17 +121,14 @@ struct GitPopoverView: View {
         .sheet(isPresented: $subscriptionManager.isPaywallPresented) {
             SubscriptionPaywallView(subscriptionManager: subscriptionManager)
         }
+        .environment(subscriptionManager)
+        .linkReportAlert(store.releases)
+        .claimsFreePlan(subscriptionManager, releases: store.releases, hosted: store.hostedKeys, isLoaded: store.hasLoadedAll && store.loadingIDs.isEmpty)
     }
 
     @ViewBuilder
     private func toolbar(for repository: Repository) -> some View {
         HStack(spacing: 8) {
-            Text(repository.name)
-                .font(.system(size: 13.5, weight: .semibold))
-                .lineLimit(1)
-
-            Spacer(minLength: 0)
-
             Button {
                 store.showArchitecture(at: nil)
                 openMainWindow()
@@ -149,6 +155,8 @@ struct GitPopoverView: View {
             .tint(GitLaneColor.main.color)
             .disabled(store.isImportingRepository)
 
+            Spacer(minLength: 0)
+
             syncMenu(for: repository)
 /*
             toolbarButton(systemName: "line.3.horizontal.decrease", action: {})
@@ -164,16 +172,12 @@ struct GitPopoverView: View {
         Menu {
             if !repository.source.isRemote {
                 Button("Pull Current Branch", systemImage: "arrow.down.circle") {
-                    if subscriptionManager.requestAccess(to: .pull, onUnlock: pullSelectedRepository) {
-                        store.pullSelectedRepository()
-                    }
+                    store.pullSelectedRepository()
                 }
                 .disabled(!repository.hasRemote || repository.currentBranchName == nil)
 
                 Button("Push Current Branch", systemImage: "arrow.up.circle") {
-                    if subscriptionManager.requestAccess(to: .push, onUnlock: pushSelectedRepository) {
-                        store.pushSelectedRepository()
-                    }
+                    store.pushSelectedRepository()
                 }
                 .disabled(!repository.hasRemote || repository.currentBranchName == nil)
 
@@ -184,14 +188,15 @@ struct GitPopoverView: View {
                 repository.source.isRemote ? "Fetch Remote History" : "Refresh Repository",
                 systemImage: "arrow.clockwise"
             ) {
-                if repository.source.isRemote {
-                    if subscriptionManager.requestAccess(to: .refresh, onUnlock: refreshSelectedRepository) {
-                        store.refreshSelectedRepository()
-                    }
-                } else {
-                    store.refreshSelectedRepository()
-                }
+                store.refreshSelectedRepository()
             }
+
+            Divider()
+
+            Button("Link All to App Store Apps", systemImage: "link") {
+                store.linkAllApps()
+            }
+            .disabled(store.releases.isLinking)
         } label: {
             Image(systemName: "arrow.up.arrow.down.circle")
                 .font(.system(size: 12, weight: .semibold))
@@ -200,7 +205,7 @@ struct GitPopoverView: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .disabled(store.isImportingRepository)
-        .help("Pull, push, or refresh")
+        .help("Pull, push, refresh, or link apps")
     }
 
     private var footer: some View {
@@ -269,6 +274,7 @@ struct GitPopoverView: View {
     }
 
     private func openMainWindow() {
+        store.showsDashboard = false
         openWindow(id: "main")
         NSApp.activate()
     }
@@ -328,3 +334,4 @@ struct GitPopoverView: View {
     )
         .frame(width: 500, height: 720)
 }
+#endif

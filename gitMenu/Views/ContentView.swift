@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 struct ContentView: View {
@@ -26,3 +27,4 @@ struct ContentView: View {
     )
         .preferredColorScheme(.dark)
 }
+#endif
