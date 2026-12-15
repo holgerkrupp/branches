@@ -62,6 +62,8 @@ final class ReleaseStore {
     var linkReport: String?
     /// Fetched issue lists, keyed by repository and state, so switching tabs is instant.
     private(set) var issueLists: [String: [RemoteIssue]] = [:]
+    /// Lists cut off by the page limit.
+    private(set) var incompleteIssueLists: [String: Bool] = [:]
     /// Status of apps without a repository, fetched when one is opened.
     private(set) var unlinkedStatuses: [String: AppStoreStatus] = [:]
     private(set) var appStoreKey: (issuerID: String, keyID: String)?
@@ -581,6 +583,7 @@ final class ReleaseStore {
         state.remoteRepositories?.removeAll { $0.host == host.name }
         state.remoteMetadata = state.remoteMetadata?.filter { $0.value.host != host.name }
         issueLists = issueLists.filter { !$0.key.hasPrefix(host.name + "/") }
+        incompleteIssueLists = incompleteIssueLists.filter { !$0.key.hasPrefix(host.name + "/") }
         hostErrors[host.name] = nil
         save()
     }
@@ -629,8 +632,20 @@ final class ReleaseStore {
         issueLists["\(ref.id)|\(open)"]
     }
 
-    func loadIssues(_ ref: RemoteRef, open: Bool) async throws {
-        issueLists["\(ref.id)|\(open)"] = try await client(ref.host).issues(ref.path, open: open)
+    func loadIssues(_ ref: RemoteRef, open: Bool, loadingEverything: Bool = false) async throws {
+        let key = "\(ref.id)|\(open)"
+        let list = try await client(ref.host).issueList(ref.path, open: open, maximumPages: loadingEverything ? Self.allPages : Self.firstPages)
+        issueLists[key] = list.issues
+        incompleteIssueLists[key] = list.isComplete ? nil : true
+    }
+
+    /// Enough for browsing; selecting everything loads all of them.
+    private static let firstPages = 5
+    private static let allPages = 200
+
+    /// `false` when more issues exist on the server than are loaded.
+    func isIssueListComplete(_ ref: RemoteRef, open: Bool) -> Bool {
+        incompleteIssueLists["\(ref.id)|\(open)"] == nil
     }
 
     func comments(_ ref: RemoteRef, issue: Int) async throws -> [RemoteComment] {
@@ -667,8 +682,13 @@ final class ReleaseStore {
         return issue
     }
 
-    func setIssueOpen(_ ref: RemoteRef, number: Int, open: Bool) async throws -> RemoteIssue {
-        let issue = try await client(ref.host).setIssueOpen(ref.path, number: number, open: open)
+    func setIssueOpen(_ ref: RemoteRef, number: Int, open: Bool, reason: IssueCloseReason? = nil) async throws -> RemoteIssue {
+        try await setIssueState(ref, number: number, change: open ? .reopen : .close(reason))
+    }
+
+    /// Changes one issue's state and moves it between the cached lists.
+    func setIssueState(_ ref: RemoteRef, number: Int, change: IssueStateChange) async throws -> RemoteIssue {
+        let issue = try await client(ref.host).setIssueState(ref.path, number: number, change: change)
         apply(issue, to: ref)
         return issue
     }

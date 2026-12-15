@@ -225,14 +225,19 @@ nonisolated public struct GitProviderClient: Sendable {
 
     /// Follows pages until one is empty; servers may return fewer than asked for.
     private func pages<T: Decodable>(_ path: String, of type: T.Type, maximum: Int) async throws -> [T] {
+        try await pagesReportingEnd(path, of: type, maximum: maximum).items
+    }
+
+    /// `reachedEnd` is `false` when the page limit stopped the walk, so more items may exist.
+    private func pagesReportingEnd<T: Decodable>(_ path: String, of type: T.Type, maximum: Int) async throws -> (items: [T], reachedEnd: Bool) {
         var result: [T] = []
         for page in 1...max(1, maximum) {
             let separator = path.contains("?") ? "&" : "?"
             let batch = try await get("\(path)\(separator)\(limit)&page=\(page)", as: [T].self)
             result += batch
-            if batch.isEmpty || kind != .gitea && batch.count < pageSize { break }
+            if batch.isEmpty || kind != .gitea && batch.count < pageSize { return (result, true) }
         }
-        return result
+        return (result, false)
     }
 
     private static func date(_ value: String?) -> Date? {
@@ -438,15 +443,19 @@ nonisolated public struct GitProviderClient: Sendable {
 
     /// Most recently updated first, without pull requests.
     public func issues(_ path: String, open: Bool, maximumPages: Int = 5) async throws -> [RemoteIssue] {
+        try await issueList(path, open: open, maximumPages: maximumPages).issues
+    }
+
+    /// Also says whether every page was read, so a limit is never mistaken for the whole list.
+    public func issueList(_ path: String, open: Bool, maximumPages: Int) async throws -> (issues: [RemoteIssue], isComplete: Bool) {
         let query: String
         switch kind {
         case .github: query = "state=\(open ? "open" : "closed")&sort=updated"
         case .gitlab: query = "state=\(open ? "opened" : "closed")&order_by=updated_at&with_labels_details=true"
         case .gitea: query = "state=\(open ? "open" : "closed")&type=issues"
         }
-        return try await pages("\(repositoryPath(path))/issues?\(query)", of: IssueDTO.self, maximum: maximumPages)
-            .compactMap(issue)
-            .sorted { ($0.updated ?? .distantPast) > ($1.updated ?? .distantPast) }
+        let (items, reachedEnd) = try await pagesReportingEnd("\(repositoryPath(path))/issues?\(query)", of: IssueDTO.self, maximum: maximumPages)
+        return (items.compactMap(issue).sorted { ($0.updated ?? .distantPast) > ($1.updated ?? .distantPast) }, reachedEnd)
     }
 
     private func issue(_ dto: IssueDTO) -> RemoteIssue? {
@@ -554,11 +563,14 @@ nonisolated public struct GitProviderClient: Sendable {
         return try changedIssue(try await send(updateMethod, "\(repositoryPath(path))/issues/\(number)", body: fields))
     }
 
-    public func setIssueOpen(_ path: String, number: Int, open: Bool) async throws -> RemoteIssue {
-        let fields = kind == .gitlab
-            ? ["state_event": open ? "reopen" : "close"]
-            : ["state": open ? "open" : "closed"]
-        return try changedIssue(try await send(updateMethod, "\(repositoryPath(path))/issues/\(number)", body: fields))
+    public func setIssueOpen(_ path: String, number: Int, open: Bool, reason: IssueCloseReason? = nil) async throws -> RemoteIssue {
+        try await setIssueState(path, number: number, change: open ? .reopen : .close(reason))
+    }
+
+    /// Changes only the state, and on GitHub optionally why; reasons other servers cannot
+    /// record are not sent.
+    public func setIssueState(_ path: String, number: Int, change: IssueStateChange) async throws -> RemoteIssue {
+        try changedIssue(try await send(updateMethod, "\(repositoryPath(path))/issues/\(number)", body: change.fields(for: kind)))
     }
 
     public func addComment(_ path: String, issue: Int, body: String) async throws {

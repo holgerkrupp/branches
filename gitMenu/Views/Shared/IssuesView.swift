@@ -5,23 +5,29 @@ struct IssuesView: View {
     let releases: ReleaseStore
     let remote: RemoteRef
 
-    @State private var showsOpen = true
-    @State private var search = ""
+    @State private var query = IssueQuery()
     @State private var selection: Int?
     /// Stays on screen when closing it moves it to the other list.
     @State private var shown: RemoteIssue?
     @State private var isCreating = false
     @State private var isLoading = false
     @State private var errorMessage: String?
+    /// Issues checked for a bulk change; independent of the one open in the detail.
+    @State private var isSelecting = false
+    @State private var checked = IssueSelection()
+    @FocusState private var isEditingSearch: Bool
 
-    private var all: [RemoteIssue]? { releases.issueList(remote, open: showsOpen) }
+    /// The lists the chosen state needs: both for All.
+    private var lists: [Bool] { query.state == .all ? [true, false] : [query.state == .open] }
 
-    private var issues: [RemoteIssue] {
-        (all ?? []).filter { issue in
-            search.isEmpty || issue.title.localizedCaseInsensitiveContains(search) || "#\(issue.number)".contains(search)
-                || issue.labels.contains { $0.name.localizedCaseInsensitiveContains(search) }
-        }
+    /// `nil` until every needed list has loaded.
+    private var loaded: [RemoteIssue]? {
+        let parts = lists.map { releases.issueList(remote, open: $0) }
+        guard parts.allSatisfy({ $0 != nil }) else { return nil }
+        return parts.flatMap { $0 ?? [] }
     }
+
+    private var isComplete: Bool { lists.allSatisfy { releases.isIssueListComplete(remote, open: $0) } }
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -36,45 +42,58 @@ struct IssuesView: View {
     }
 
     var body: some View {
-        layout
+        // Filtered and sorted once for this pass, not once per subview.
+        let issues = query.apply(to: loaded ?? [])
+        layout(issues)
             .sheet(isPresented: $isCreating) {
                 IssueEditorSheet(releases: releases, remote: remote) { issue in
-                    showsOpen = true
+                    query.state = .open
                     shown = issue
                     selection = issue.number
                 }
             }
+            // A filter change must never leave hidden issues selected.
+            .onChange(of: issues.map(\.number)) { checked.prune(toShown: issues) }
     }
 
     @ViewBuilder
-    private var layout: some View {
+    private func layout(_ issues: [RemoteIssue]) -> some View {
         if isCompact {
             VStack(spacing: 8) {
-                controls
+                controls(issues)
                 List {
                     ForEach(issues) { issue in
-                        NavigationLink {
-                            IssueDetailView(releases: releases, remote: remote, issue: issue)
-                        } label: {
+                        if isSelecting {
                             row(issue)
+                        } else {
+                            NavigationLink {
+                                IssueDetailView(releases: releases, remote: remote, issue: issue)
+                            } label: {
+                                row(issue)
+                            }
                         }
                     }
                 }
-                .overlay { status }
+                .overlay { status(issues) }
             }
-            .task(id: showsOpen) { await load() }
+            .task(id: query.state) { await load() }
         } else {
-            columns
+            columns(issues)
         }
     }
 
-    private var columns: some View {
+    private func columns(_ issues: [RemoteIssue]) -> some View {
         HStack(spacing: 0) {
             VStack(spacing: 8) {
-                controls
-                list
+                controls(issues)
+                List(selection: $selection) {
+                    ForEach(issues) { issue in
+                        row(issue).tag(issue.number)
+                    }
+                }
+                .overlay { status(issues) }
             }
-            .frame(width: 320)
+            .frame(width: 340)
             Divider()
             if let issue = shown, issue.number == selection {
                 IssueDetailView(releases: releases, remote: remote, issue: issue)
@@ -84,18 +103,17 @@ struct IssuesView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: showsOpen) { await load() }
+        .task(id: query.state) { await load() }
         .onChange(of: selection) { _, number in
-            if shown?.number != number { shown = (all ?? []).first { $0.number == number } }
+            if shown?.number != number { shown = (loaded ?? []).first { $0.number == number } }
         }
     }
 
-    private var controls: some View {
+    private func controls(_ issues: [RemoteIssue]) -> some View {
         VStack(spacing: 6) {
             HStack {
-                Picker("State", selection: $showsOpen) {
-                    Text("Open").tag(true)
-                    Text("Closed").tag(false)
+                Picker("State", selection: $query.state) {
+                    ForEach(IssueStateFilter.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -106,46 +124,113 @@ struct IssuesView: View {
                     Task { await CachingTransport.$asksServer.withValue(true) { await load() } }
                 }
                     .labelStyle(.iconOnly)
+                    .touchTarget()
                     .disabled(isLoading)
                 if releases.canWrite(to: remote.host) {
                     Button("New Issue", systemImage: "plus") { isCreating = true }
                         .labelStyle(.iconOnly)
+                        .touchTarget()
                 } else {
                     Link(destination: remote.host.newIssueURL(remote.path)) { Image(systemName: "plus") }
                         .help("New issue on \(remote.host.title)")
                         .accessibilityLabel("New issue on \(remote.host.title)")
+                        .touchTarget()
                 }
             }
-            TextField("Search issues", text: $search)
+            TextField("Filter by title", text: $query.text)
                 .textFieldStyle(.roundedBorder)
+                .focused($isEditingSearch)
+                .accessibilityIdentifier("issues.search")
+            HStack {
+                labelMenu(IssueQuery.labelNames(in: loaded ?? []))
+                sortMenu
+                if query.isFiltering {
+                    Button("Clear Filters", systemImage: "xmark.circle") { query.clearFilters() }
+                        .labelStyle(.iconOnly)
+                        .touchTarget()
+                        .accessibilityIdentifier("issues.clearFilters")
+                }
+                Spacer()
+                Toggle(isOn: $isSelecting.animation()) { Label("Select", systemImage: "checklist") }
+                    .toggleStyle(.button)
+                    .accessibilityIdentifier("issues.select")
+            }
+            .buttonStyle(.bordered)
+            if isSelecting {
+                IssueBulkBar(
+                    releases: releases, remote: remote, shown: issues, loaded: loaded ?? [], isComplete: isComplete,
+                    selection: $checked, isEditingText: isEditingSearch
+                ) { await load(everything: true) }
+            } else if !isComplete, loaded != nil {
+                Text("Showing the newest \(loaded?.count ?? 0) issues.").font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding([.horizontal, .top], 10)
     }
 
-    private var list: some View {
-        List(selection: $selection) {
-            ForEach(issues) { issue in
-                row(issue).tag(issue.number)
+    private func labelMenu(_ names: [String]) -> some View {
+        Menu {
+            ForEach(names, id: \.self) { name in
+                Toggle(name, isOn: Binding(
+                    get: { query.labels.contains { $0.caseInsensitiveCompare(name) == .orderedSame } },
+                    set: { on in
+                        query.labels = query.labels.filter { $0.caseInsensitiveCompare(name) != .orderedSame }
+                        if on { query.labels.insert(name) }
+                    }
+                ))
             }
+            if names.isEmpty { Text("No labels") }
+        } label: {
+            Label(query.labels.isEmpty ? "Labels" : "Labels (\(query.labels.count))", systemImage: "tag")
         }
-        .overlay { status }
+        .accessibilityIdentifier("issues.labels")
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort By", selection: $query.sort) {
+                ForEach(IssueSortKey.allCases) { Text($0.title).tag($0) }
+            }
+            Picker("Direction", selection: $query.ascending) {
+                Text("Ascending").tag(true)
+                Text("Descending").tag(false)
+            }
+        } label: {
+            Label("Sort", systemImage: "arrow.up.arrow.down")
+        }
+        .accessibilityIdentifier("issues.sort")
     }
 
     private func row(_ issue: RemoteIssue) -> some View {
         let triage = releases.triage(for: RemoteIssueTriageKey(repository: remote.id, number: issue.number))
-        return VStack(alignment: .leading, spacing: 3) {
-            Text(issue.title).lineLimit(2)
-            HStack(spacing: 6) {
-                Text("#\(issue.number)")
-                if issue.commentCount > 0 {
-                    Label("\(issue.commentCount)", systemImage: "bubble")
-                        .labelStyle(.titleAndIcon)
+        return HStack(alignment: .top, spacing: 8) {
+            if isSelecting {
+                Button(checked.contains(issue.number) ? "Deselect #\(issue.number)" : "Select #\(issue.number)",
+                       systemImage: checked.contains(issue.number) ? "checkmark.circle.fill" : "circle") {
+                    checked.toggle(issue.number)
                 }
-                ForEach(issue.labels.prefix(3), id: \.name) { IssueLabelView(label: $0) }
-                Text(triage.priority.title)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .touchTarget()
+                .accessibilityIdentifier("issues.check.\(issue.number)")
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    if !issue.isOpen { Image(systemName: "checkmark.circle").foregroundStyle(.purple).accessibilityLabel("Closed") }
+                    Text(issue.title).lineLimit(2)
+                }
+                HStack(spacing: 6) {
+                    Text("#\(issue.number)")
+                    if issue.commentCount > 0 {
+                        Label("\(issue.commentCount)", systemImage: "bubble")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    ForEach(issue.labels.prefix(3), id: \.name) { IssueLabelView(label: $0) }
+                    Text(triage.priority.title)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
         }.contextMenu { triageMenu(issue: issue) }
     }
 
@@ -159,19 +244,20 @@ struct IssuesView: View {
     }
 
     @ViewBuilder
-    private var status: some View {
+    private func status(_ issues: [RemoteIssue]) -> some View {
         if let errorMessage {
             Text(errorMessage).foregroundStyle(.red).multilineTextAlignment(.center).padding()
-        } else if all != nil, issues.isEmpty {
-            Text(search.isEmpty ? (showsOpen ? "No open issues" : "No closed issues") : "No matching issues").foregroundStyle(.secondary)
+        } else if loaded != nil, issues.isEmpty {
+            Text(query.isFiltering ? "No matching issues" : "No \(query.state == .all ? "" : query.state.rawValue + " ")issues").foregroundStyle(.secondary)
         }
     }
 
-    private func load() async {
+    /// `everything` reads every page; otherwise only the first few.
+    private func load(everything: Bool = false) async {
         isLoading = true
         defer { isLoading = false }
         do {
-            try await releases.loadIssues(remote, open: showsOpen)
+            for open in lists { try await releases.loadIssues(remote, open: open, loadingEverything: everything) }
             errorMessage = nil
         } catch is CancellationError {
         } catch {
@@ -287,9 +373,14 @@ struct IssueDetailView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Edit…") { isEditing = true }
-                Button(issue.isOpen ? "Close Issue" : "Reopen Issue") {
-                    perform {
-                        issue = try await releases.setIssueOpen(remote, number: issue.number, open: !issue.isOpen)
+                if issue.isOpen {
+                    // The same reasons as the bulk menu; a tap uses the server's default.
+                    CloseIssueMenu(title: "Close Issue", reasons: IssueCloseReason.supported(by: remote.host.kind)) { reason in
+                        perform { issue = try await releases.setIssueOpen(remote, number: issue.number, open: false, reason: reason) }
+                    }
+                } else {
+                    Button("Reopen Issue", systemImage: "arrow.uturn.backward.circle") {
+                        perform { issue = try await releases.setIssueOpen(remote, number: issue.number, open: true) }
                     }
                 }
                 if isWorking { ProgressView().controlSize(.small) }
