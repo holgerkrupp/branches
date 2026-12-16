@@ -71,6 +71,13 @@ final class LibraryDatabaseTests: XCTestCase {
         library.rekey("local:/a", to: "git:github.com/a/b")
         XCTAssertEqual(library.snapshot().focuses["git:github.com/a/b"], focus)
     }
+
+    func testLegacySnapshotHasUnclassifiedFocusOnlyWhenWritten() throws {
+        let library = try LibraryDatabase.inMemory()
+        XCTAssertTrue(library.snapshot().focuses.isEmpty)
+        library.setFocus(PortfolioFocus(), for: "git:github.com/a/b")
+        XCTAssertEqual(library.snapshot().focuses["git:github.com/a/b"]?.category, .unclassified)
+    }
 }
 
 @MainActor
