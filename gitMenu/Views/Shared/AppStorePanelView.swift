@@ -6,8 +6,6 @@ struct AppStorePanelView: View {
     let repository: Repository
     let mapping: AppStoreMapping
     let onEdit: () -> Void
-    /// Set where the reviews have a view of their own; the rating then shows here.
-    var onShowReviews: (() -> Void)?
 
     @Environment(\.openURL) private var openURL
     @Environment(SubscriptionManager.self) private var subscriptionManager
@@ -34,9 +32,6 @@ struct AppStorePanelView: View {
         let status = releases.status(for: repository)
 
         Section("App Store — \(mapping.appName)") {
-            if let onShowReviews, releases.hasAppStoreCredentials {
-                RatingLine(releases: releases, appID: mapping.appID, onShowReviews: onShowReviews)
-            }
             if let error = releases.errors[repository.stableKey] {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
             }
@@ -67,16 +62,12 @@ struct AppStorePanelView: View {
                 Button("Refresh") { Task { await releases.synchronize([repository]) } }
                     .disabled(releases.isSyncing || !releases.hasAppStoreCredentials)
             }
-        }
-
-        ForEach(status?.platforms ?? []) { platform in
-            Section(platform.platform.title) {
-                AppStorePlatformDetails(status: platform)
+            .sheet(isPresented: $showsReleaseEditor) {
+                ReleaseEditorView(releases: releases, appID: mapping.appID, appName: mapping.appName, initialPlatform: status?.platforms.first?.platform)
             }
         }
-        .sheet(isPresented: $showsReleaseEditor) {
-            ReleaseEditorView(releases: releases, appID: mapping.appID, appName: mapping.appName, initialPlatform: status?.platforms.first?.platform)
-        }
+
+
     }
 }
 

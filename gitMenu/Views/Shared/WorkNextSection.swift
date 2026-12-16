@@ -41,7 +41,7 @@ extension ReleaseStore {
 
 /// The short "what should I work on now" list, for the whole portfolio or for one app.
 /// Both overviews, on every platform, use this view so ranking and wording never diverge.
-struct WorkNextSection: View {
+struct WorkNextCard: View {
     let releases: ReleaseStore
     /// The entries in scope: all visible items for the portfolio, one for an app.
     let items: [SidebarItem]
@@ -62,9 +62,9 @@ struct WorkNextSection: View {
     var body: some View {
         let source = releases.workNextSource(for: items)
         let ranked = WorkNextRanking.rank(source.entries, limit: limit)
-        Section("Work Next") {
+        OverviewCard("Work Next") {
             if ranked.isEmpty {
-                Text(source.isComplete ? "Triage work in Issues or Plan to build this shortlist." : "Issues are still loading, so this shortlist may be incomplete.")
+                Text(source.isComplete ? "Triage work in Issues or Plan to build this shortlist." : "Some issue lists are not loaded, so this shortlist may be incomplete.")
                     .foregroundStyle(.secondary)
             }
             ForEach(ranked) { entry in
@@ -72,11 +72,9 @@ struct WorkNextSection: View {
                     WorkNextRow(releases: releases, entry: entry, item: destination.item) { open(destination.item, destination.mode) }
                 }
             }
-            if !ranked.isEmpty {
-                Text(source.isComplete
-                     ? "Ranked from local priority and estimates; blocked or incomplete sources are not treated as ready."
-                     : "Some issue lists are not loaded yet, so this shortlist may be incomplete.")
-                    .font(.caption).foregroundStyle(.tertiary)
+            if !ranked.isEmpty, !source.isComplete {
+                Label("Some issue lists are not loaded, so this shortlist may be incomplete.", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if !source.entries.isEmpty {
                 Button("View All Priorities", systemImage: "list.bullet.rectangle") { showsPriorities = true }

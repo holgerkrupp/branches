@@ -2,16 +2,31 @@ import SwiftUI
 
 /// Sections of an overview. The Mac spreads them over as many columns as its window
 /// has room for, instead of the narrow one of a grouped form; elsewhere this is a form.
-struct SectionColumns<Content: View>: View {
-    @ViewBuilder let content: Content
+/// A header spans the whole width above them.
+struct SectionColumns<Header: View, Content: View>: View {
+    private let header: Header
+    private let content: Content
+
+    init(@ViewBuilder content: () -> Content) where Header == EmptyView {
+        header = EmptyView()
+        self.content = content()
+    }
+
+    init(@ViewBuilder header: () -> Header, @ViewBuilder content: () -> Content) {
+        self.header = header()
+        self.content = content()
+    }
 
     var body: some View {
         #if os(macOS)
         ScrollView {
-            ColumnsLayout(minimumWidth: 420, spacing: 20) {
-                Group(sections: content) { sections in
-                    ForEach(sections) { section in
-                        card(section)
+            VStack(spacing: 20) {
+                header
+                ColumnsLayout(minimumWidth: 420, spacing: 20) {
+                    Group(sections: content) { sections in
+                        ForEach(sections) { section in
+                            card(section)
+                        }
                     }
                 }
             }
@@ -19,8 +34,17 @@ struct SectionColumns<Content: View>: View {
         }
         .labeledContentStyle(SpreadLabeledContentStyle())
         #else
-        Form { content }
-            .formStyle(.grouped)
+        Form {
+            if Header.self != EmptyView.self {
+                Section {
+                    header
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+            }
+            content
+        }
+        .formStyle(.grouped)
         #endif
     }
 

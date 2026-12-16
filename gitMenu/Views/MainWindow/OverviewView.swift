@@ -9,63 +9,47 @@ struct OverviewView: View {
 
     @State private var isEditingMapping = false
     @State private var isEditingFocus = false
+    @State private var showsGitDetails = false
 
     private var releases: ReleaseStore { store.releases }
 
     var body: some View {
+        let mapping = releases.mapping(for: repository)
         SectionColumns {
+            AppOverviewCards(releases: releases, item: releases.sidebarItem(for: repository), appID: mapping?.appID) { mode in
+                store.detailMode = mode
+            } showReviews: {
+                store.detailMode = .reviews
+            }
+        } content: {
             if let assistant = releases.assistantRepository(repository) {
                 Section("Assistant") {
                     AssistantButton(releases: releases, repositories: [assistant], id: assistant.key)
                 }
             }
 
-            if let mapping = releases.mapping(for: repository) {
-                AppStorePanelView(releases: releases, repository: repository, mapping: mapping, onEdit: {
+            if let mapping {
+                AppStorePanelView(releases: releases, repository: repository, mapping: mapping) {
                     isEditingMapping = true
-                }, onShowReviews: { store.detailMode = .reviews })
-                AppInsightsSections(releases: releases, appID: mapping.appID)
-                UnshippedSections(releases: releases, repository: repository) { id, message, detail in
-                    commitRow(id: id, message: message, detail: detail)
                 }
             }
-
-            WorkNextSection(releases: releases, repository: repository) { _, mode in store.detailMode = mode }
 
             Section("Portfolio") {
                 LabeledContent("Focus", value: releases.focus(for: repository).category.displayName)
                 Button("Edit Focus…", systemImage: "target") { isEditingFocus = true }
             }
 
-            Section("Git") {
-                LabeledContent("Current Branch", value: repository.currentBranchName ?? "Detached HEAD")
-                if let status = repository.workingTreeStatus {
-                    LabeledContent("Working Copy", value: status.summaryText)
+            if mapping != nil {
+                Section("Repository") {
+                    Button("Commits and Git Details", systemImage: "arrow.triangle.branch") { showsGitDetails = true }
+                        .buttonStyle(.bordered)
                 }
-                LabeledContent("Branches") {
-                    Text(repository.branches.map(\.name).joined(separator: ", "))
-                        .multilineTextAlignment(.trailing)
-                        .textSelection(.enabled)
-                }
-                if let web = repository.originWebURL {
-                    LabeledContent("Remote") {
-                        Link(web.absoluteString, destination: web)
+            } else {
+                gitSections
+                if releases.hasAppStoreCredentials {
+                    Section {
+                        Button("Link App Store App…") { isEditingMapping = true }
                     }
-                }
-            }
-
-            Section("Recent Commits") {
-                ForEach(repository.commits.prefix(10)) { commit in
-                    commitRow(id: commit.id, message: commit.message, detail: "\(commit.author) · \(commit.dateText)")
-                }
-                if repository.commits.isEmpty {
-                    Text("No commits").foregroundStyle(.secondary)
-                }
-            }
-
-            if releases.mapping(for: repository) == nil, releases.hasAppStoreCredentials {
-                Section {
-                    Button("Link App Store App…") { isEditingMapping = true }
                 }
             }
         }
@@ -73,8 +57,47 @@ struct OverviewView: View {
             AppStoreMappingSheet(releases: releases, repository: repository)
         }
         .sheet(isPresented: $isEditingFocus) { PortfolioFocusEditor(releases: releases, repository: repository) }
+        .sheet(isPresented: $showsGitDetails) {
+            OverviewSheet(title: "Commits and Git Details") {
+                SectionColumns {
+                    UnshippedSections(releases: releases, repository: repository) { id, message, detail in
+                        commitRow(id: id, message: message, detail: detail)
+                    }
+                    gitSections
+                }
+            }
+        }
         .task(id: repository.id) {
             await releases.updateUnshipped([repository])
+        }
+    }
+
+    @ViewBuilder
+    private var gitSections: some View {
+        Section("Git") {
+            LabeledContent("Current Branch", value: repository.currentBranchName ?? "Detached HEAD")
+            if let status = repository.workingTreeStatus {
+                LabeledContent("Working Copy", value: status.summaryText)
+            }
+            LabeledContent("Branches") {
+                Text(repository.branches.map(\.name).joined(separator: ", "))
+                    .multilineTextAlignment(.trailing)
+                    .textSelection(.enabled)
+            }
+            if let web = repository.originWebURL {
+                LabeledContent("Remote") {
+                    Link(web.absoluteString, destination: web)
+                }
+            }
+        }
+
+        Section("Recent Commits") {
+            ForEach(repository.commits.prefix(10)) { commit in
+                commitRow(id: commit.id, message: commit.message, detail: "\(commit.author) · \(commit.dateText)")
+            }
+            if repository.commits.isEmpty {
+                Text("No commits").foregroundStyle(.secondary)
+            }
         }
     }
 

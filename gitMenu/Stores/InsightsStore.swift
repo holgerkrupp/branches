@@ -67,6 +67,15 @@ final class InsightsStore {
         bucket.periods.flatMap(rows)
     }
 
+    /// Whether the reports of a bar have arrived. Without them, no rows does not mean no sales.
+    func hasReports(_ bucket: SalesBucket) -> Bool {
+        bucket.periods.allSatisfy(hasReport)
+    }
+
+    private func hasReport(_ period: SalesPeriod) -> Bool {
+        saved.reports[period.id] != nil || !period.fallback.isEmpty && period.fallback.allSatisfy(hasReport)
+    }
+
     private func rows(_ period: SalesPeriod) -> [SalesRow] {
         saved.reports[period.id] ?? period.fallback.flatMap(rows)
     }

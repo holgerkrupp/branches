@@ -54,35 +54,3 @@ struct AppRankingCaption: View {
             : "≈ " + value.formatted(.currency(code: Locale.current.currency?.identifier ?? "USD"))
     }
 }
-
-/// What an app has earned since its first sale.
-struct LifetimeRevenueSection: View {
-    let releases: ReleaseStore
-    let app: AppStoreApp
-
-    var body: some View {
-        let summary = releases.lifetimeSales(of: [app])[app.id] ?? SalesSummary([])
-
-        Section {
-            HStack(alignment: .firstTextBaseline) {
-                MoneyTile(title: "Lifetime Revenue (Proceeds)", amounts: summary.proceeds, releases: releases)
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("Lifetime Downloads").font(.caption).foregroundStyle(.secondary)
-                    Text(summary.units(.download).formatted(.number.precision(.fractionLength(0))))
-                        .font(.title2.weight(.semibold))
-                }
-                .accessibilityElement(children: .combine)
-            }
-            if releases.insights.isLoadingSales {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Loading earlier reports; the figures are still growing.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .task(id: releases.insights.vendorNumber) { await releases.loadLifetimeSales() }
-    }
-}

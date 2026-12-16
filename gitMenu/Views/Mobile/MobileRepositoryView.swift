@@ -9,6 +9,7 @@ struct MobileRepositoryView: View {
 
     @State private var mode = RepositoryDetailMode.overview
     @State private var isEditingMapping = false
+    @State private var showsReviews = false
     @State private var branches: [String] = []
     @State private var branch = ""
     @State private var commits: [RemoteCommit] = []
@@ -41,7 +42,10 @@ struct MobileRepositoryView: View {
         .navigationTitle(repository.name)
         .navigationBarTitleDisplayMode(.inline)
         // Reviews are part of the overview here.
-        .onAppear { mode = opensWith == .reviews ? .overview : opensWith }
+        .onAppear {
+            mode = opensWith == .reviews ? .overview : opensWith
+            showsReviews = opensWith == .reviews
+        }
         .toolbar {
             Link(destination: repository.url) { Label("Open on \(remote?.host.title ?? "the Web")", systemImage: "safari") }
         }
@@ -60,18 +64,33 @@ struct MobileRepositoryView: View {
     // MARK: - Overview
 
     private var overview: some View {
-        Form {
+        let mapping = releases.mapping(for: repository)
+        return SectionColumns {
+            AppOverviewCards(releases: releases, item: releases.sidebarItem(for: repository), appID: mapping?.appID) { destination in
+                // Issues need a signed-in Git host.
+                mode = destination == .issues && remote == nil ? .plan : destination
+            } showReviews: {
+                showsReviews = true
+            }
+        } content: {
             if let assistant = releases.assistantRepository(repository) {
                 Section("Assistant") {
                     AssistantButton(releases: releases, repositories: [assistant], id: assistant.key)
                 }
             }
 
-            WorkNextSection(releases: releases, repository: repository) { _, destination in mode = destination }
-
-            if let mapping = releases.mapping(for: repository) {
+            if let mapping {
                 AppStorePanelView(releases: releases, repository: repository, mapping: mapping) { isEditingMapping = true }
-                AppInsightsSections(releases: releases, appID: mapping.appID)
+                Section("Repository") {
+                    NavigationLink("Unshipped Commits") {
+                        Form {
+                            UnshippedSections(releases: releases, repository: repository) { id, message, detail in
+                                commitRow(id: id, message: message, detail: detail)
+                            }
+                        }
+                        .navigationTitle("Unshipped Commits")
+                    }
+                }
             } else {
                 Section("App Store") {
                     Button("Link App Store App…") { isEditingMapping = true }
@@ -81,9 +100,12 @@ struct MobileRepositoryView: View {
                     }
                 }
             }
-
-            UnshippedSections(releases: releases, repository: repository) { id, message, detail in
-                commitRow(id: id, message: message, detail: detail)
+        }
+        .sheet(isPresented: $showsReviews) {
+            if let app = releases.apps.first(where: { $0.id == mapping?.appID }) {
+                OverviewSheet(title: "Ratings & Reviews") {
+                    Form { ReviewsSection(releases: releases, app: app) }
+                }
             }
         }
         .refreshable {

@@ -62,6 +62,8 @@ struct AppDetailView: View {
     @Environment(\.openURL) private var openURL
     @Environment(SubscriptionManager.self) private var subscriptionManager
     @State private var mode = RepositoryDetailMode.overview
+    @State private var showsReviews = false
+    @State private var showsPlan = false
 
     private var linkable: [Repository] {
         repositories
@@ -101,20 +103,45 @@ struct AppDetailView: View {
         }
         #endif
         .navigationTitle(app.name)
-        .onAppear { mode = opensWith }
+        .onAppear {
+            mode = opensWith
+            #if os(iOS)
+            showsReviews = opensWith == .reviews
+            showsPlan = opensWith == .plan
+            #endif
+        }
         .task(id: isLocked) {
             if !isLocked { await releases.loadStatus(ofApp: app) }
         }
     }
 
     private var overview: some View {
-        let status = releases.appStatus(app.id, repository: nil)
         let linked = releases.linkedApps
         // Free users may link their app when no other link exists.
         let canLink = subscriptionManager.isUnlimited
             || linked.isEmpty && (subscriptionManager.freeAppID ?? app.id) == app.id
 
         return SectionColumns {
+            if !isLocked {
+                AppOverviewCards(
+                    releases: releases,
+                    item: SidebarItem(id: .app(app.id), repository: nil, app: app),
+                    appID: app.id
+                ) { destination in
+                    #if os(macOS)
+                    mode = destination
+                    #else
+                    showsPlan = true
+                    #endif
+                } showReviews: {
+                    #if os(macOS)
+                    mode = .reviews
+                    #else
+                    showsReviews = true
+                    #endif
+                }
+            }
+        } content: {
             Section {
                 HStack(spacing: 12) {
                     AppIconView(url: releases.appIcons[app.id], repository: nil, size: 56)
@@ -124,11 +151,6 @@ struct AppDetailView: View {
                         if releases.isRemovedFromSale(app.id) { RemovedFromSaleLabel() }
                     }
                 }
-                #if os(macOS)
-                if !isLocked, releases.hasAppStoreCredentials {
-                    RatingLine(releases: releases, appID: app.id) { mode = .reviews }
-                }
-                #endif
                 AdaptiveStack {
                     Menu("Link to Repository") {
                         ForEach(linkable) { repository in
@@ -156,23 +178,12 @@ struct AppDetailView: View {
                 }
                 .badge(releases.plan(for: nil, appID: app.id).openCount)
             }
+            .navigationDestination(isPresented: $showsPlan) {
+                PlanView(releases: releases, appID: app.id).navigationTitle("Plan")
+            }
             #endif
 
             if !isLocked {
-                AppInsightsSections(releases: releases, appID: app.id)
-
-                if let error = releases.errors[app.id] {
-                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-                } else if status == nil {
-                    ProgressView("Loading release status…")
-                } else if status?.platforms.isEmpty == true {
-                    Text("No App Store versions or TestFlight builds yet.").foregroundStyle(.secondary)
-                }
-                ForEach(status?.platforms ?? []) { platform in
-                    Section(platform.platform.title) {
-                        AppStorePlatformDetails(status: platform)
-                    }
-                }
             } else if canLink {
                 Text("Link this app to a repository to see its release status, sales and reviews.")
                     .foregroundStyle(.secondary)
@@ -180,5 +191,12 @@ struct AppDetailView: View {
                 LockedView(reason: .apps)
             }
         }
+        #if os(iOS)
+        .sheet(isPresented: $showsReviews) {
+            OverviewSheet(title: "Ratings & Reviews") {
+                Form { ReviewsSection(releases: releases, app: app) }
+            }
+        }
+        #endif
     }
 }

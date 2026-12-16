@@ -65,30 +65,6 @@ private struct RatingSummary: View {
     }
 }
 
-/// The stars for an overview, with the way to the reviews behind them.
-struct RatingLine: View {
-    let releases: ReleaseStore
-    let appID: String
-    let onShowReviews: () -> Void
-
-    var body: some View {
-        let insights = releases.insights
-        let unanswered = insights.reviews[appID]?.filter { $0.response == nil }.count ?? 0
-
-        HStack {
-            if let rating = insights.ratings[appID] {
-                RatingSummary(rating: rating)
-            } else {
-                Text(insights.reviews[appID] == nil && insights.reviewErrors[appID] == nil ? "Loading rating…" : "No rating yet")
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            Button(unanswered == 0 ? "Show Reviews" : "\(unanswered) Unanswered", action: onShowReviews)
-        }
-        .task(id: appID) { await insights.loadReviews(appID) }
-    }
-}
-
 /// Every review of one app, as a view of its own.
 struct ReviewsPage: View {
     let releases: ReleaseStore
