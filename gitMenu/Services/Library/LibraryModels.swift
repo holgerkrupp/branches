@@ -81,6 +81,16 @@ nonisolated final class FilterRecord {
 }
 
 @Model
+nonisolated final class DistributionRecord {
+    var key: String = ""
+    /// The encoded channels; `nil` once all have been removed.
+    var channelsData: Data?
+    var updatedAt: Date = Date.distantPast
+
+    init(key: String) { self.key = key }
+}
+
+@Model
 nonisolated final class PlanRecord {
     var key: String = ""
     /// The encoded `Plan`; `nil` once it has been emptied.

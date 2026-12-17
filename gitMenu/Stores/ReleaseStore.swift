@@ -13,6 +13,7 @@ final class ReleaseStore {
             host.name == "github.com" ? "github-token" : "git-token:" + host.name
         }
         static let appStore = "app-store-connect"
+        static let googlePlay = "google-play"
         static let hosts = "git-hosts"
         static let vendor = "app-store-vendor"
     }
@@ -24,6 +25,12 @@ final class ReleaseStore {
         var plans: [String: Plan]?
         var triage: [String: WorkTriage]?
         var focuses: [String: PortfolioFocus]?
+        /// Distribution channels besides the App Store, by repository.
+        var channels: [String: [DistributionChannel]]?
+        /// What the Git servers last answered, by repository.
+        var gitReleases: [String: GitReleaseStatus]?
+        /// What Google Play last answered, by package name.
+        var playReleases: [String: PlayReleaseStatus]?
         var hidesForks = false
         var hidesArchived = false
         var githubLogin: String?
@@ -55,6 +62,12 @@ final class ReleaseStore {
     private var state: State
     private(set) var unshipped: [String: [AppStorePlatform: UnshippedState]] = [:]
     private(set) var errors: [String: String] = [:]
+    /// Why the releases of a repository could not be fetched.
+    private(set) var gitReleaseErrors: [String: String] = [:]
+    /// Why an app could not be fetched from Google Play, by package name.
+    private(set) var playErrors: [String: String] = [:]
+    /// The connected service account; `nil` without a key.
+    private(set) var googlePlayAccount: String?
     var isSyncing: Bool { syncCount > 0 }
     private var syncCount = 0
     private(set) var isLinking = false
@@ -149,6 +162,15 @@ final class ReleaseStore {
             clearApps()
         }
 
+        let playAccount = Self.playCredentials(in: secrets)?.clientEmail
+        if playAccount != googlePlayAccount {
+            googlePlayAccount = playAccount
+            clearPlayReleases()
+            changed = true
+        } else if playAccount == nil, state.playReleases != nil {
+            clearPlayReleases()
+        }
+
         if let number = secrets.read(Secret.vendor) {
             insights.vendorNumber = number
         } else if !insights.vendorNumber.isEmpty {
@@ -220,6 +242,7 @@ final class ReleaseStore {
         pinnedKeys = snapshot.pinnedKeys
         state.plans = snapshot.plans
         state.focuses = snapshot.focuses
+        state.channels = snapshot.channels
         state.hidesForks = snapshot.hidesForks
         state.hidesArchived = snapshot.hidesArchived
         save()
@@ -231,7 +254,7 @@ final class ReleaseStore {
         openKeys = Set(repositories.map(\.stableKey))
         for repository in repositories where repository.stableKey != repository.pathKey {
             let old = repository.pathKey, new = repository.stableKey
-            guard state.mappings[old] != nil || state.hidden.contains(old) || state.plans?[old] != nil || groups.contains(where: { $0.members.contains(old) })
+            guard state.mappings[old] != nil || state.hidden.contains(old) || state.plans?[old] != nil || state.channels?[old] != nil || groups.contains(where: { $0.members.contains(old) })
                     || libraryEntries.contains(where: { $0.key == old }) else { continue }
             if state.mappings[new] == nil {
                 state.mappings[new] = state.mappings[old]
@@ -242,6 +265,7 @@ final class ReleaseStore {
             if state.hidden.remove(old) != nil { state.hidden.insert(new) }
             if let plan = state.plans?.removeValue(forKey: old), state.plans?[new] == nil { state.plans?[new] = plan }
             if let focus = state.focuses?.removeValue(forKey: old), state.focuses?[new] == nil { state.focuses?[new] = focus }
+            if let channels = state.channels?.removeValue(forKey: old), state.channels?[new] == nil { state.channels?[new] = channels }
             var moved = groups
             for index in moved.indices where moved[index].members.remove(old) != nil {
                 moved[index].members.insert(new)
@@ -397,6 +421,108 @@ final class ReleaseStore {
         for key in unsavedPlans { library?.setPlan(state.plans?[key] ?? Plan(), for: key) }
         unsavedPlans = []
         save()
+    }
+
+    // MARK: - Distribution channels
+
+    func channels(for repository: Repository) -> [DistributionChannel] {
+        state.channels?[repository.stableKey] ?? []
+    }
+
+    func setChannels(_ channels: [DistributionChannel], for repository: Repository) {
+        let key = repository.stableKey
+        let channels = channels.map { $0.trimmed() }
+        state.channels = state.channels ?? [:]
+        state.channels?[key] = channels.isEmpty ? nil : channels
+        library?.setChannels(channels, for: key)
+        save()
+    }
+
+    func gitReleases(for repository: Repository) -> GitReleaseStatus? {
+        state.gitReleases?[repository.stableKey]
+    }
+
+    /// Asks the server only for repositories that show their releases as a channel.
+    func refreshGitReleases(_ repositories: [Repository]) async {
+        for repository in repositories where channels(for: repository).contains(where: { $0.kind == .gitReleases }) {
+            guard let ref = remoteRef(repository) else { continue }
+            let key = repository.stableKey
+            do {
+                let status = GitReleaseStatus(releases: try await client(ref.host).releases(ref.path))
+                state.gitReleases = state.gitReleases ?? [:]
+                state.gitReleases?[key] = status
+                gitReleaseErrors[key] = nil
+                save()
+            } catch is CancellationError {
+                return
+            } catch {
+                if Task.isCancelled { return }
+                gitReleaseErrors[key] = error.localizedDescription
+            }
+        }
+    }
+
+    func playReleases(package: String) -> PlayReleaseStatus? {
+        googlePlayAccount == nil ? nil : state.playReleases?[package]
+    }
+
+    /// Fetches what the channels of `repositories` show and the app does not know by itself.
+    func refreshChannels(_ repositories: [Repository]) async {
+        await refreshGooglePlay(repositories)
+        await refreshGitReleases(repositories)
+    }
+
+    private func refreshGooglePlay(_ repositories: [Repository]) async {
+        let packages = Set(repositories.flatMap { channels(for: $0).compactMap(\.playPackage) })
+        guard !packages.isEmpty, let credentials = Self.playCredentials(in: secrets) else { return }
+        let client = GooglePlayClient(credentials: credentials, transport: transport)
+        let token: String
+        do {
+            token = try await client.accessToken()
+        } catch {
+            if Task.isCancelled { return }
+            for package in packages { playErrors[package] = error.localizedDescription }
+            return
+        }
+        for package in packages.sorted() {
+            do {
+                let status = try await client.production(package, token: token)
+                // The key was removed or replaced while this was running.
+                guard googlePlayAccount == credentials.clientEmail else { return }
+                state.playReleases = state.playReleases ?? [:]
+                state.playReleases?[package] = status
+                playErrors[package] = nil
+                save()
+            } catch {
+                if Task.isCancelled { return }
+                playErrors[package] = error.localizedDescription
+            }
+        }
+    }
+
+    private static func playCredentials(in secrets: any SecretStore) -> GooglePlayCredentials? {
+        secrets.read(Secret.googlePlay).flatMap { try? JSONDecoder().decode(GooglePlayCredentials.self, from: Data($0.utf8)) }
+    }
+
+    private func clearPlayReleases() {
+        state.playReleases = nil
+        playErrors = [:]
+        save()
+    }
+
+    /// Checks the key with Google and stores it only if it works.
+    func saveGooglePlayCredentials(_ credentials: GooglePlayCredentials) async throws {
+        _ = try await GooglePlayClient(credentials: credentials, transport: transport).accessToken()
+        let data = try JSONEncoder().encode(credentials)
+        try secrets.write(String(decoding: data, as: UTF8.self), to: Secret.googlePlay)
+        googlePlayAccount = credentials.clientEmail
+        clearPlayReleases()
+    }
+
+    func removeGooglePlayCredentials() throws {
+        try secrets.write(nil, to: Secret.googlePlay)
+        googlePlayAccount = nil
+        clearPlayReleases()
     }
 
     // MARK: - Exchange rates
@@ -982,6 +1108,7 @@ final class ReleaseStore {
 
     /// Fetches the status of the linked repositories among `repositories`.
     func synchronize(_ repositories: [Repository]) async {
+        await refreshChannels(repositories)
         let mappings = Dictionary(repositories.compactMap { repository in
             mapping(for: repository).map { (repository.stableKey, $0) }
         }, uniquingKeysWith: { first, _ in first })

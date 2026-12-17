@@ -15,6 +15,14 @@ struct MobileSettingsView: View {
             Form {
                 GitAccountsSettingsView(releases: releases) { await model.refresh() }
                 AppStoreConnectSettingsView(releases: releases) { await model.refresh() }
+                Section {
+                    NavigationLink("Google Play") {
+                        Form {
+                            GooglePlaySettingsView(releases: releases) { await model.refresh() }
+                        }
+                        .navigationTitle("Google Play")
+                    }
+                }
 
                 Section("Repositories") {
                     Toggle("Hide Forks", isOn: $releases.hidesForks)

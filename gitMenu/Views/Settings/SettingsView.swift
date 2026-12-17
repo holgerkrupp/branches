@@ -38,6 +38,10 @@ struct SettingsView: View {
                     AppStoreConnectSettingsView(releases: store.releases) {
                         await store.releases.synchronize(store.visibleRepositories)
                     }
+                case .googlePlay:
+                    GooglePlaySettingsView(releases: store.releases) {
+                        await store.releases.refreshChannels(store.visibleRepositories)
+                    }
                 case .repositories:
                     RepositorySettingsView(store: store, subscriptionManager: subscriptionManager)
                 case .agents:
@@ -93,7 +97,7 @@ struct SettingsView: View {
 }
 
 private enum SettingsPane: String, CaseIterable, Identifiable {
-    case accounts, appStore, repositories, agents, pro, general
+    case accounts, appStore, googlePlay, repositories, agents, pro, general
 
     var id: String { rawValue }
 
@@ -101,6 +105,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .accounts: "Git Accounts"
         case .appStore: "App Store Connect"
+        case .googlePlay: "Google Play"
         case .repositories: "Repositories"
         case .agents: "Agents"
         case .pro: "Branches Pro"
@@ -112,6 +117,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .accounts: "person.crop.circle"
         case .appStore: "app.badge"
+        case .googlePlay: "play.rectangle"
         case .repositories: "folder"
         case .agents: "point.3.connected.trianglepath.dotted"
         case .pro: "sparkles"
@@ -123,6 +129,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .accounts: .indigo
         case .appStore: .blue
+        case .googlePlay: .green
         case .repositories: .orange
         case .agents: .teal
         case .pro: .purple

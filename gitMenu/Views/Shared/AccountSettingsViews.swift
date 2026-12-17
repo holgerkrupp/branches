@@ -268,3 +268,101 @@ struct AppStoreConnectSettingsView: View {
         }
     }
 }
+
+/// Optional key of a Google Cloud service account, kept in the Keychain.
+struct GooglePlaySettingsView: View {
+    let releases: ReleaseStore
+    let onSaved: () async -> Void
+
+    @State private var isImporting = false
+    @State private var isWorking = false
+    @State private var confirmingRemoval = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Section {
+            if let account = releases.googlePlayAccount {
+                LabeledContent("Service Account") {
+                    Text(account).textSelection(.enabled)
+                }
+                Label("Connected", systemImage: "checkmark.seal.fill")
+                    .foregroundStyle(.green)
+            } else {
+                HStack {
+                    Button("Choose JSON Key…", systemImage: "key") { isImporting = true }
+                        .disabled(isWorking)
+                        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json], onCompletion: importKey)
+                    if isWorking { ProgressView().controlSize(.small) }
+                }
+            }
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            }
+        } header: {
+            Text("Google Play Developer API")
+        } footer: {
+            Text("Optional. Shows the released version and the review state of apps that have a Google Play channel. Branches only reads. The key is kept in the Keychain and reaches your other devices through iCloud Keychain.")
+        }
+
+        if releases.googlePlayAccount != nil {
+            Section {
+                Button("Remove Key", systemImage: "trash", role: .destructive) { confirmingRemoval = true }
+                    .confirmationDialog("Remove the Google Play key?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                        Button("Remove Key", role: .destructive, action: remove)
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("The key is removed from this device and iCloud Keychain. Your channels stay, and the service account is not deleted in Google Cloud.")
+                    }
+            }
+        }
+
+        Section("Create a Key") {
+            Link(destination: URL(string: "https://console.cloud.google.com/apis/library/androidpublisher.googleapis.com")!) {
+                Label("1. Enable the Google Play Android Developer API…", systemImage: "switch.2")
+            }
+            Link(destination: URL(string: "https://console.cloud.google.com/iam-admin/serviceaccounts")!) {
+                Label("2. Create a service account and download a JSON key…", systemImage: "key")
+            }
+            Link(destination: URL(string: "https://play.google.com/console/users-and-permissions")!) {
+                Label("3. Invite its email address in Play Console…", systemImage: "person.badge.plus")
+            }
+            Text("For your apps, the permission “View app information (read-only)” should be enough. It can take a while until Google applies a new invitation.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func importKey(_ result: Result<URL, Error>) {
+        errorMessage = nil
+        let credentials: GooglePlayCredentials
+        do {
+            let url = try result.get()
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            // Key files are a few kilobytes.
+            guard try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 < 100_000 else { throw GooglePlayError.invalidKeyFile }
+            credentials = try GooglePlayCredentials(keyFile: Data(contentsOf: url))
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        isWorking = true
+        Task {
+            do {
+                try await releases.saveGooglePlayCredentials(credentials)
+                await onSaved()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isWorking = false
+        }
+    }
+
+    private func remove() {
+        do {
+            try releases.removeGooglePlayCredentials()
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

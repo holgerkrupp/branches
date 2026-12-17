@@ -63,7 +63,7 @@ extension ReleaseStore {
             guard search.isEmpty || texts.contains(where: { $0.localizedCaseInsensitiveContains(search) }) else { return false }
             switch filter {
             case .all: return true
-            case .apps: return item.app != nil || item.repository.flatMap { mapping(for: $0) } != nil
+            case .apps: return item.app != nil || item.repository.map { mapping(for: $0) != nil || !channels(for: $0).isEmpty } ?? false
             case .unshipped: return item.repository.map { unshippedCount(for: $0) > 0 } ?? false
             }
         }
@@ -255,6 +255,9 @@ struct SidebarItemRow: View {
                     RemovedFromSaleLabel()
                 } else {
                     VersionLines(platforms: platforms)
+                }
+                if let repository = item.repository {
+                    ChannelVersionLines(releases: releases, repository: repository)
                 }
             }
             Spacer(minLength: 4)

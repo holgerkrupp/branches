@@ -23,7 +23,7 @@ nonisolated struct KeychainStore: SecretStore {
     var api = KeychainAPI()
 
     static func isShared(_ account: String) -> Bool {
-        ["github-token", "app-store-connect", "git-hosts", "app-store-vendor"].contains(account)
+        ["github-token", "app-store-connect", "google-play", "git-hosts", "app-store-vendor"].contains(account)
             || account.hasPrefix("git-token:")
     }
 

@@ -638,6 +638,9 @@ struct AppOverviewCards: View {
                     }
                 }
             }
+            if let repository = item.repository {
+                DistributionCard(releases: releases, repository: repository, appID: appID)
+            }
             OverviewRow(minimumWidth: 260) {
                 AppBacklogCard(releases: releases, item: item, open: open)
                 WorkNextCard(releases: releases, items: [item]) { _, mode in open(mode) }

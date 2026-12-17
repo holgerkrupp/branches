@@ -32,6 +32,7 @@ nonisolated public struct LibrarySnapshot: Equatable, Sendable {
     public var plans: [String: Plan] = [:]
     public var pinnedKeys: [String] = []
     public var focuses: [String: PortfolioFocus] = [:]
+    public var channels: [String: [DistributionChannel]] = [:]
     public var hidesForks = false
     public var hidesArchived = false
 
@@ -52,7 +53,7 @@ nonisolated public enum RepositoryKey {
 /// The synced library. Secrets and security-scoped bookmarks are never stored here.
 @MainActor
 public final class LibraryDatabase {
-    public static let schema = Schema([LibraryEntryRecord.self, PreferenceRecord.self, GroupRecord.self, FilterRecord.self, PlanRecord.self, SidebarPreferenceRecord.self, FocusRecord.self])
+    public static let schema = Schema([LibraryEntryRecord.self, PreferenceRecord.self, GroupRecord.self, FilterRecord.self, PlanRecord.self, SidebarPreferenceRecord.self, FocusRecord.self, DistributionRecord.self])
 
     private let container: ModelContainer
     private var observer: (any NSObjectProtocol)?
@@ -114,6 +115,11 @@ public final class LibraryDatabase {
         seen = []
         for record in fetch(FocusRecord.self).sorted(by: { $0.updatedAt > $1.updatedAt }) where seen.insert(record.key).inserted {
             result.focuses[record.key] = record.focusData.flatMap { try? JSONDecoder().decode(PortfolioFocus.self, from: $0) } ?? PortfolioFocus()
+        }
+
+        seen = []
+        for record in fetch(DistributionRecord.self).sorted(by: { $0.updatedAt > $1.updatedAt }) where seen.insert(record.key).inserted {
+            result.channels[record.key] = record.channelsData.flatMap { try? JSONDecoder().decode([DistributionChannel].self, from: $0) }
         }
 
         if let filters = fetch(FilterRecord.self).max(by: { $0.updatedAt < $1.updatedAt }) {
@@ -203,6 +209,16 @@ public final class LibraryDatabase {
         save()
     }
 
+    /// Without channels the record stays, so that the removal syncs too.
+    public func setChannels(_ channels: [DistributionChannel], for key: String) {
+        let existing = fetch(DistributionRecord.self).filter { $0.key == key }
+        guard !channels.isEmpty || !existing.isEmpty else { return }
+        let record = single(existing) { DistributionRecord(key: key) }
+        record.channelsData = channels.isEmpty ? nil : try? JSONEncoder().encode(channels)
+        record.updatedAt = Date()
+        save()
+    }
+
     public func setFilters(hidesForks: Bool, hidesArchived: Bool) {
         let record = single(fetch(FilterRecord.self)) { FilterRecord() }
         record.hidesForks = hidesForks
@@ -242,6 +258,10 @@ public final class LibraryDatabase {
         let focuses = fetch(FocusRecord.self)
         for record in focuses where record.key == old {
             if focuses.contains(where: { $0.key == new }) { context.delete(record) } else { record.key = new }
+        }
+        let distributions = fetch(DistributionRecord.self)
+        for record in distributions where record.key == old {
+            if distributions.contains(where: { $0.key == new }) { context.delete(record) } else { record.key = new }
         }
         var groups = snapshot().groups
         for index in groups.indices where groups[index].members.remove(old) != nil {
@@ -294,3 +314,4 @@ extension FilterRecord: Timestamped {}
 extension PlanRecord: Timestamped {}
 extension SidebarPreferenceRecord: Timestamped {}
 extension FocusRecord: Timestamped {}
+extension DistributionRecord: Timestamped {}
