@@ -32,6 +32,10 @@ Use the instructions in the project’s agent file for precedence. Read only the
 - [MCP server](integration/mcp.md): implemented for the Mac; access for local agents.
 - [On-device assistant](assistant.md): chat about repositories and issue drafts.
 
+## Plans
+
+- [Release notes from unshipped commits](release/release-notes.md): planned, not implemented.
+
 ## Scope and validation
 
 - [Platform support and build sources](platforms.md)
