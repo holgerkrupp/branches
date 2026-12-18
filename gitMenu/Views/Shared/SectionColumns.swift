@@ -26,6 +26,7 @@ struct SectionColumns<Header: View, Content: View>: View {
                     Group(sections: content) { sections in
                         ForEach(sections) { section in
                             card(section)
+                                .layoutValue(key: SpansColumns.self, value: section.containerValues.spansColumns)
                         }
                     }
                 }
@@ -81,7 +82,16 @@ struct SectionColumns<Header: View, Content: View>: View {
     #endif
 }
 
+extension ContainerValues {
+    /// A section that takes the whole width instead of one column.
+    @Entry var spansColumns = false
+}
+
 #if os(macOS)
+private nonisolated struct SpansColumns: LayoutValueKey {
+    static let defaultValue = false
+}
+
 /// Label at the leading edge, value at the trailing one, as in a form.
 private struct SpreadLabeledContentStyle: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -121,6 +131,13 @@ private struct ColumnsLayout: Layout {
         let column = (width - spacing * CGFloat(count - 1)) / CGFloat(count)
         var heights = [CGFloat](repeating: 0, count: count)
         let frames = subviews.map { subview in
+            if subview[SpansColumns.self] {
+                // Starts below everything so far, and everything after it starts below it.
+                let top = heights.max() ?? 0
+                let height = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+                heights = heights.map { _ in top + height + spacing }
+                return CGRect(x: 0, y: top, width: width, height: height)
+            }
             let height = subview.sizeThatFits(ProposedViewSize(width: column, height: nil)).height
             let index = heights.indices.min { heights[$0] < heights[$1] } ?? 0
             let frame = CGRect(x: CGFloat(index) * (column + spacing), y: heights[index], width: column, height: height)

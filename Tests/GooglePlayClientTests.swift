@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Security
 import XCTest
 @testable import ReleaseServices
@@ -121,5 +122,91 @@ final class GooglePlayClientTests: XCTestCase {
         XCTAssertTrue(GooglePlayClient.isPackageName("de.example.my_app2"))
         XCTAssertFalse(GooglePlayClient.isPackageName("de.example/../edits"))
         XCTAssertFalse(GooglePlayClient.isPackageName("noDots"))
+    }
+
+    private final class EditRecorder: HTTPTransport, @unchecked Sendable {
+        // Only touched from the one test task, one request at a time.
+        var calls: [String] = []
+
+        func send(_ request: URLRequest) async throws -> (Data, Int) {
+            let path = request.url!.path().replacingOccurrences(of: "/androidpublisher/v3/applications/com.example.app/edits", with: "")
+            calls.append("\(request.httpMethod!) \(path)")
+            switch (request.httpMethod!, path) {
+            case ("POST", ""): return (Data(#"{"id":"e1"}"#.utf8), 200)
+            case ("GET", "/e1/listings"): return (Data(#"{"listings":[{"language":"en-US"}]}"#.utf8), 200)
+            case ("GET", "/e1/listings/en-US/icon"): return (Data(#"{"images":[{"id":"i","url":"https://x.test/a"}]}"#.utf8), 200)
+            case ("GET", "/e1/listings/en-US/phoneScreenshots"): return (Data(#"{"images":[{"id":"p","url":"https://x.test/p"}]}"#.utf8), 200)
+            case ("GET", _): return (Data("{}".utf8), 200)
+            default: return (Data(), 204)
+            }
+        }
+    }
+
+    func testListingAssetsReadsAndDiscardsItsEdit() async throws {
+        let transport = EditRecorder()
+        let client = GooglePlayClient(credentials: GooglePlayCredentials(clientEmail: "a", privateKey: "b"), transport: transport)
+        let listings = try await client.listingAssets("com.example.app", token: "t")
+        XCTAssertEqual(listings.first?.count(.icon), 1)
+        XCTAssertEqual(listings.first?.missing, [.featureGraphic, .phoneScreenshots])
+        XCTAssertEqual(transport.calls.last, "DELETE /e1")
+        XCTAssertFalse(transport.calls.contains { $0.hasPrefix("PUT") || $0.hasSuffix("commit") })
+    }
+
+    func testUploadCommitsOnceAndFailureDiscardsTheEdit() async throws {
+        let png = Data([0x89]) // contents are never decoded by the client
+        let file = try XCTUnwrap(makeFile(png))
+        let ok = UploadRecorder(failUpload: false)
+        let client = GooglePlayClient(credentials: GooglePlayCredentials(clientEmail: "a", privateKey: "b"), transport: ok)
+        try await client.uploadListingImages("com.example.app", token: "t", language: "en-US", type: .featureGraphic, files: [file], replacing: true)
+        XCTAssertEqual(ok.calls.map { $0.replacing("/androidpublisher/v3/applications/com.example.app/edits", with: "") }, [
+            "POST ", "DELETE /e1/listings/en-US/featureGraphic", "POST /e1/listings/en-US/featureGraphic", "POST /e1:commit"
+        ])
+
+        let bad = UploadRecorder(failUpload: true)
+        let failing = GooglePlayClient(credentials: GooglePlayCredentials(clientEmail: "a", privateKey: "b"), transport: bad)
+        do {
+            try await failing.uploadListingImages("com.example.app", token: "t", language: "en-US", type: .featureGraphic, files: [file], replacing: false)
+            XCTFail("Expected an error")
+        } catch {}
+        XCTAssertFalse(bad.calls.contains { $0.hasSuffix(":commit") })
+        XCTAssertTrue(bad.calls.last?.hasPrefix("DELETE") == true)
+    }
+
+    private func makeFile(_ data: Data) -> PlayUploadFile? {
+        // A real 1024 x 500 PNG, so that the size rule is checked too.
+        guard let context = CGContext(data: nil, width: 1024, height: 500, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let image = context.makeImage() else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        CGImageDestinationFinalize(destination)
+        return try? PlayUploadFile(fileName: "f.png", contents: output as Data, type: .featureGraphic)
+    }
+
+    func testPlayFilesAreCheckedBySize() throws {
+        let small = try XCTUnwrap(CGContext(data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+        let output = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, small, nil)
+        CGImageDestinationFinalize(destination)
+        XCTAssertThrowsError(try PlayUploadFile(fileName: "s.png", contents: output as Data, type: .phoneScreenshots))
+        XCTAssertThrowsError(try PlayUploadFile(fileName: "s.png", contents: output as Data, type: .icon))
+    }
+
+    private final class UploadRecorder: HTTPTransport, @unchecked Sendable {
+        // Only touched from the one test task, one request at a time.
+        var calls: [String] = []
+        let failUpload: Bool
+        init(failUpload: Bool) { self.failUpload = failUpload }
+
+        func send(_ request: URLRequest) async throws -> (Data, Int) {
+            let path = request.url!.path().replacingOccurrences(of: "/upload", with: "")
+            calls.append("\(request.httpMethod!) \(path)")
+            if request.httpMethod == "POST", path.hasSuffix("/edits") { return (Data(#"{"id":"e1"}"#.utf8), 200) }
+            if failUpload, request.url!.path().hasPrefix("/upload") { return (Data("{}".utf8), 500) }
+            return (Data("{}".utf8), 200)
+        }
     }
 }

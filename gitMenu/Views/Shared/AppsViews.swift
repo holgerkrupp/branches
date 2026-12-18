@@ -64,6 +64,7 @@ struct AppDetailView: View {
     @State private var mode = RepositoryDetailMode.overview
     @State private var showsReviews = false
     @State private var showsPlan = false
+    @State private var showsAssets = false
 
     private var linkable: [Repository] {
         repositories
@@ -81,6 +82,7 @@ struct AppDetailView: View {
             switch mode {
             case .reviews where !isLocked: ReviewsPage(releases: releases, app: app)
             case .plan: PlanView(releases: releases, appID: app.id)
+            case .assets where !isLocked: AppStoreAssetsPage(releases: releases, appID: app.id, appName: app.name).id(app.id)
             default: overview
             }
             #else
@@ -96,6 +98,9 @@ struct AppDetailView: View {
                         Text(RepositoryDetailMode.reviews.rawValue).tag(RepositoryDetailMode.reviews)
                     }
                     Text(RepositoryDetailMode.plan.rawValue).tag(RepositoryDetailMode.plan)
+                    if !isLocked, releases.hasAppStoreCredentials {
+                        Text(RepositoryDetailMode.assets.rawValue).tag(RepositoryDetailMode.assets)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -131,7 +136,7 @@ struct AppDetailView: View {
                     #if os(macOS)
                     mode = destination
                     #else
-                    showsPlan = true
+                    if destination == .assets { showsAssets = true } else { showsPlan = true }
                     #endif
                 } showReviews: {
                     #if os(macOS)
@@ -162,6 +167,13 @@ struct AppDetailView: View {
                     }
                     .fixedSize()
                     .disabled(linkable.isEmpty || !canLink)
+                    if !isLocked {
+                        #if os(macOS)
+                        StoreAssetsLink(releases: releases, appID: app.id, appName: app.name) { mode = .assets }
+                        #else
+                        StoreAssetsLink(releases: releases, appID: app.id, appName: app.name)
+                        #endif
+                    }
                     HideAppButton(releases: releases, appID: app.id)
                     Button("Open App Store Connect") {
                         if let url = URL(string: "https://appstoreconnect.apple.com/apps/\(app.id)/distribution") {
@@ -180,6 +192,9 @@ struct AppDetailView: View {
             }
             .navigationDestination(isPresented: $showsPlan) {
                 PlanView(releases: releases, appID: app.id).navigationTitle("Plan")
+            }
+            .navigationDestination(isPresented: $showsAssets) {
+                AppStoreAssetsPage(releases: releases, appID: app.id, appName: app.name).navigationTitle("Store Assets")
             }
             #endif
 

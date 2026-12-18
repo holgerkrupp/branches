@@ -101,7 +101,7 @@ nonisolated public struct AppStoreConnectClient: Sendable {
     static let host = "api.appstoreconnect.apple.com"
 
     private let credentials: AppStoreCredentials
-    private let transport: any HTTPTransport
+    let transport: any HTTPTransport
 
     public init(credentials: AppStoreCredentials, transport: any HTTPTransport = URLSessionTransport()) {
         self.credentials = credentials

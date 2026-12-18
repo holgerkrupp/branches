@@ -22,7 +22,7 @@ struct MobileRepositoryView: View {
         VStack(spacing: 0) {
             Picker("View", selection: $mode) {
                 // Architecture needs a local copy of the repository.
-                ForEach([RepositoryDetailMode.overview, .history, .issues, .plan]) { Text($0.rawValue).tag($0) }
+                ForEach(modes) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .padding(.horizontal)
@@ -32,6 +32,11 @@ struct MobileRepositoryView: View {
             case .history: history
             case .plan:
                 PlanView(releases: releases, repository: repository, appID: releases.mapping(for: repository)?.appID)
+            case .assets:
+                if let mapping = releases.mapping(for: repository) {
+                    AppStoreAssetsPage(releases: releases, appID: mapping.appID, appName: mapping.appName, repository: repository)
+                        .id(mapping.appID)
+                }
             case .issues:
                 if let remote {
                     IssuesView(releases: releases, remote: remote)
@@ -55,6 +60,12 @@ struct MobileRepositoryView: View {
         .sheet(isPresented: $isEditingMapping) {
             AppStoreMappingSheet(releases: releases, repository: repository.with(branches: branches))
         }
+    }
+
+    private var modes: [RepositoryDetailMode] {
+        var modes: [RepositoryDetailMode] = [.overview, .history, .issues, .plan]
+        if releases.hasAppStoreCredentials, releases.mapping(for: repository) != nil { modes.append(.assets) }
+        return modes
     }
 
     private var remote: RemoteRef? {

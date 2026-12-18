@@ -33,6 +33,11 @@ struct RepositoryDetailView: View {
                     ReviewsPage(releases: store.releases, app: app)
                         .id(app.id)
                 }
+            case .assets:
+                if let app = reviewedApp {
+                    AppStoreAssetsPage(releases: store.releases, appID: app.id, appName: app.name, repository: repository)
+                        .id(app.id)
+                }
             case .issues:
                 if let remote {
                     IssuesView(releases: store.releases, remote: remote)
@@ -76,7 +81,7 @@ struct RepositoryDetailView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 switch mode {
-                case .overview, .issues, .reviews, .plan:
+                case .overview, .issues, .reviews, .plan, .assets:
                     EmptyView()
                 case .history:
                     historyControls
@@ -103,7 +108,7 @@ struct RepositoryDetailView: View {
     private func isAvailable(_ mode: RepositoryDetailMode) -> Bool {
         switch mode {
         case .issues: return remote != nil
-        case .reviews: return reviewedApp != nil
+        case .reviews, .assets: return reviewedApp != nil
         case .overview, .history, .architecture, .plan: return true
         }
     }

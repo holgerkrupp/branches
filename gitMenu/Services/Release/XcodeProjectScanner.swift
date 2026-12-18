@@ -50,15 +50,19 @@ nonisolated public enum XcodeProjectScanner {
     /// The committed project files of a local copy.
     @concurrent
     public static func identifiers(at url: URL, reference: String) async -> Set<String> {
+        await files(at: url, reference: reference).reduce(into: []) { $0.formUnion(identifiers(in: $1)) }
+    }
+
+    /// Contents of the committed project files of a local copy.
+    @concurrent
+    public static func files(at url: URL, reference: String) async -> [String] {
         let git = GitCommandRunner()
         guard let listing = try? await git.string(["ls-tree", "-r", "-z", "--name-only", reference], in: url) else { return [] }
-        var found: Set<String> = []
+        var texts: [String] = []
         for path in choose(listing.split(separator: "\0").map(String.init)) {
-            if let text = try? await git.string(["show", "\(reference):\(path)"], in: url) {
-                found.formUnion(identifiers(in: text))
-            }
+            if let text = try? await git.string(["show", "\(reference):\(path)"], in: url) { texts.append(text) }
         }
-        return found
+        return texts
     }
     #endif
 }

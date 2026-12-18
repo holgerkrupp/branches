@@ -638,6 +638,12 @@ struct AppOverviewCards: View {
                     }
                 }
             }
+            if let appID, releases.hasAppStoreCredentials, !subscriptionManager.isAppLocked(appID, linked: releases.linkedApps) {
+                OverviewCard("Store Assets", action: { open(.assets) }) {
+                    Label("Screenshots, header and search images, templates and what is waiting for review.", systemImage: "photo.on.rectangle.angled")
+                        .foregroundStyle(.secondary)
+                }
+            }
             if let repository = item.repository {
                 DistributionCard(releases: releases, repository: repository, appID: appID)
             }

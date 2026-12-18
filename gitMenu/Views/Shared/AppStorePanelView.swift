@@ -5,6 +5,8 @@ struct AppStorePanelView: View {
     let releases: ReleaseStore
     let repository: Repository
     let mapping: AppStoreMapping
+    /// Where the assets are a tab of the window; without it the page is pushed.
+    var onShowAssets: (() -> Void)?
     let onEdit: () -> Void
 
     @Environment(\.openURL) private var openURL
@@ -47,6 +49,7 @@ struct AppStorePanelView: View {
             AdaptiveStack {
                 Button("Prepare Release", systemImage: "shippingbox") { showsReleaseEditor = true }
                     .disabled(!releases.hasAppStoreCredentials)
+                StoreAssetsLink(releases: releases, appID: mapping.appID, appName: mapping.appName, repository: repository, show: onShowAssets)
                 Button("Open App Store Connect") {
                     if let url = URL(string: "https://appstoreconnect.apple.com/apps/\(mapping.appID)/distribution") {
                         openURL(url)

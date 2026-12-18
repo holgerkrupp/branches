@@ -29,7 +29,7 @@ struct OverviewView: View {
             }
 
             if let mapping {
-                AppStorePanelView(releases: releases, repository: repository, mapping: mapping) {
+                AppStorePanelView(releases: releases, repository: repository, mapping: mapping, onShowAssets: { store.detailMode = .assets }) {
                     isEditingMapping = true
                 }
             }

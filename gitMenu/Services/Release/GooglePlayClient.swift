@@ -172,7 +172,7 @@ nonisolated public enum GooglePlayToken {
 /// would invalidate an upload that fastlane or a CI job has in progress.
 nonisolated public struct GooglePlayClient: Sendable {
     private let credentials: GooglePlayCredentials
-    private let transport: any HTTPTransport
+    let transport: any HTTPTransport
 
     public init(credentials: GooglePlayCredentials, transport: any HTTPTransport = URLSessionTransport()) {
         self.credentials = credentials
@@ -219,7 +219,7 @@ nonisolated public struct GooglePlayClient: Sendable {
         value.wholeMatch(of: #/[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+/#) != nil
     }
 
-    private static func message(_ data: Data) -> String {
+    static func message(_ data: Data) -> String {
         struct Reply: Decodable {
             struct Detail: Decodable { let message: String? }
             let error: Detail?

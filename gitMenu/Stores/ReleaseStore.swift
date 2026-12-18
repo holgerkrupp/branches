@@ -500,6 +500,19 @@ final class ReleaseStore {
         }
     }
 
+    /// The store listing graphics of a Google Play app, or `nil` without a Google Play key.
+    func playListingAssets(package: String) async throws -> [PlayListingAssets]? {
+        guard let credentials = Self.playCredentials(in: secrets) else { return nil }
+        let client = GooglePlayClient(credentials: credentials, transport: transport)
+        return try await client.listingAssets(package, token: try await client.accessToken())
+    }
+
+    func uploadPlayImages(package: String, language: String, type: PlayImageType, files: [PlayUploadFile], replacing: Bool) async throws {
+        guard let credentials = Self.playCredentials(in: secrets) else { throw GooglePlayError.unauthorized }
+        let client = GooglePlayClient(credentials: credentials, transport: transport)
+        try await client.uploadListingImages(package, token: try await client.accessToken(), language: language, type: type, files: files, replacing: replacing)
+    }
+
     private static func playCredentials(in secrets: any SecretStore) -> GooglePlayCredentials? {
         secrets.read(Secret.googlePlay).flatMap { try? JSONDecoder().decode(GooglePlayCredentials.self, from: Data($0.utf8)) }
     }
@@ -1037,6 +1050,25 @@ final class ReleaseStore {
         }
         #endif
         return XcodeProjectScanner.matches(identifiers, in: apps.filter { !isAppHidden($0.id) })
+    }
+
+    /// Languages and device families named in the repository's Xcode projects.
+    func xcodeTraits(for repository: Repository) async -> XcodeAppTraits {
+        var texts: [String] = []
+        #if os(macOS)
+        let reference = repository.source.isRemote
+            ? "refs/remotes/origin/" + (repository.defaultBranchName ?? "main")
+            : "HEAD"
+        texts = await XcodeProjectScanner.files(at: repository.url, reference: reference)
+        #else
+        if let ref = remoteRef(repository) {
+            let client = client(ref.host)
+            var branch = repository.defaultBranchName
+            if branch == nil { branch = try? await client.repository(ref.path).defaultBranch }
+            if let branch, let files = try? await client.projectFiles(ref.path, branch: branch) { texts = files }
+        }
+        #endif
+        return XcodeAppTraits(projectFiles: texts)
     }
 
     struct LinkResult {
